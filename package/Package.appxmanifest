@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing to edit here. tools/empaquetar.ps1 fills in Publisher with the subject of YOUR signing certificate (Windows
+     wants the two to be identical), Version with its -Version, and the colour around the loading screen. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap mp rescap">
+
+  <!-- Name is how the console knows it is the same game: its saves, its settings and its assets hang from it. -->
+  <Identity
+    Name="SuperMetroidRebirth"
+    Publisher="CN=FILLED-IN-WHEN-PACKAGING"
+    Version="1.0.0.0"
+    ProcessorArchitecture="x64" />
+
+  <mp:PhoneIdentity PhoneProductId="7a1d4c06-52be-4e93-8f0b-d3c96a27e418" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
+
+  <Properties>
+    <DisplayName>Super Metroid Rebirth</DisplayName>
+    <PublisherDisplayName>supermetroid-rebirth-xbox</PublisherDisplayName>
+    <!-- Not "Assets", the usual name: to Windows that is the same as "assets", and the engine would think the game's are in here. -->
+    <Logo>Mosaicos\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <PackageDependency Name="Microsoft.VCLibs.140.00" MinVersion="14.0.0.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <!-- A real language, and not Visual Studio's "x-generate": that one is for its own projects, and the console rejects it. The
+       game has its own setting for the language. -->
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+
+  <!-- game.exe looks for game.pck next to it: Godot goes by its own name. -->
+  <Applications>
+    <Application Id="App" Executable="game.exe" EntryPoint="Godot.App">
+      <uap:VisualElements
+        DisplayName="Super Metroid Rebirth"
+        Description="UWP build of Super Metroid: Rebirth's engine, for an Xbox in Developer Mode"
+        BackgroundColor="#161B28"
+        Square150x150Logo="Mosaicos\Square150x150Logo.png"
+        Square44x44Logo="Mosaicos\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Mosaicos\Wide310x150Logo.png" Square310x310Logo="Mosaicos\Square310x310Logo.png" Square71x71Logo="Mosaicos\Square71x71Logo.png"/>
+        <uap:SplashScreen Image="Mosaicos\SplashScreen.png" BackgroundColor="#161B28"/>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <!-- expandedResources: the share of the console that a game gets, and not the one of an app. -->
+  <Capabilities>
+    <Capability Name="internetClient"/>
+    <rescap:Capability Name="expandedResources"/>
+  </Capabilities>
+</Package>

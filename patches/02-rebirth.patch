@@ -1,0 +1,1994 @@
+diff --git a/core/core_bind.cpp b/core/core_bind.cpp
+index 587af89e7d..f97fe329cb 100644
+--- a/core/core_bind.cpp
++++ b/core/core_bind.cpp
+@@ -583,6 +583,25 @@ Error OS::set_thread_name(const String &p_name) {
+ }
+ 
+ bool OS::has_feature(const String &p_feature) const {
++#ifdef UWP_ENABLED
++	// Rebirth: once it runs, the game asks for "pc" only as it lists its options, always in this order: "pc", "pc",
++	// "android" (is there a row that opens DISPLAY?), "pc" (the window's rows), "pc", "android" (the renderer's rows)...
++	// With none of them the DISPLAY page has no rows and is dropped, but RESTART is a page within it, and the pause
++	// screen's CONFIGURATION looks DISPLAY up for it and ends the game when it isn't there. So the window's rows alone
++	// are said to be there: the page is made, and, no row opening it, is never shown.
++	if (p_feature == "pc" || p_feature == "android") {
++		const bool pc = p_feature == "pc";
++		bool window_rows = false;
++		if (::Thread::is_main_thread()) {
++			static char asked[3] = {}; // The last three: 'p' for "pc", 'y' for "pc" answered yes, 'a' for "android".
++			window_rows = pc && asked[0] == 'p' && asked[1] == 'p' && asked[2] == 'a';
++			asked[0] = asked[1];
++			asked[1] = asked[2];
++			asked[2] = window_rows ? 'y' : (pc ? 'p' : 'a');
++		}
++		return window_rows;
++	}
++#endif
+ 	const bool *value_ptr = feature_cache.getptr(p_feature);
+ 	if (value_ptr) {
+ 		return *value_ptr;
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.cpp b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+index d19629b8d4..9e412e81c7 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.cpp
++++ b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+@@ -2532,7 +2532,12 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
+ 	watch_signals.clear();
+ 	gpu_watch.lock();
+ 	const bool stall = stall_countdown > 0 && p_swap_chains.size() > 0 && --stall_countdown == 0;
+-	if (stall && !stall_signal) {
++	if (stall && stall_lost) {
++		ComPtr<ID3D12Device5> device_5;
++		if (SUCCEEDED(device.As(&device_5))) {
++			device_5->RemoveDevice();
++		}
++	} else if (stall && !stall_signal) {
+ 		command_queue->d3d_queue->Wait(stall_fence.Get(), 1);
+ 	}
+ #endif
+@@ -2789,6 +2794,10 @@ void RenderingDeviceDriverD3D12::_swap_chain_release(SwapChain *p_swap_chain) {
+ 		p_swap_chain->render_pass = RenderPassID();
+ 	}
+ 
++	if (p_swap_chain->latency_object != nullptr) {
++		CloseHandle(p_swap_chain->latency_object);
++		p_swap_chain->latency_object = nullptr;
++	}
+ 	p_swap_chain->d3d_swap_chain.Reset();
+ }
+ 
+@@ -2848,6 +2857,11 @@ RDD::SwapChainID RenderingDeviceDriverD3D12::swap_chain_create(RenderingContextD
+ 	return SwapChainID(swap_chain);
+ }
+ 
++#ifdef UWP_ENABLED
++bool uwp_no_latency_object = false; // Rebirth: "sin-espera" in options.txt.
++int uwp_latency_wait_msec = 100; // Rebirth: "espera=" in options.txt.
++#endif
++
+ static HRESULT _create_swap_chain_for_surface(IDXGIFactory2 *p_factory, ID3D12CommandQueue *p_queue, RenderingContextDriverD3D12::Surface *p_surface, const DXGI_SWAP_CHAIN_DESC1 *p_desc, IDXGISwapChain1 **r_swap_chain) {
+ 	if (p_surface->core_window != nullptr) {
+ 		return p_factory->CreateSwapChainForCoreWindow(p_queue, p_surface->core_window, p_desc, nullptr, r_swap_chain);
+@@ -2893,6 +2907,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 			break;
+ 	}
+ 
++#ifdef UWP_ENABLED
++	if (!uwp_no_latency_object) {
++		creation_flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
++	}
++#endif
++
+ 	RDD::DataFormat new_data_format;
+ 	RDD::ColorSpace new_color_space;
+ 	_determine_swap_chain_format(swap_chain, new_data_format, new_color_space);
+@@ -2960,6 +2980,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 		swap_chain_1.As(&swap_chain->d3d_swap_chain);
+ 		ERR_FAIL_NULL_V(swap_chain->d3d_swap_chain, ERR_CANT_CREATE);
+ 
++		if (creation_flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
++			swap_chain->d3d_swap_chain->SetMaximumFrameLatency(1);
++			swap_chain->latency_object = swap_chain->d3d_swap_chain->GetFrameLatencyWaitableObject();
++			print_line(vformat("D3D12: %d images, each begun once the console has shown the one before", p_desired_framebuffer_count));
++		}
++
+ 		if (surface->hwnd != nullptr) {
+ 			res = context_driver->dxgi_factory_get()->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+ 			ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+@@ -3071,6 +3097,18 @@ RDD::FramebufferID RenderingDeviceDriverD3D12::swap_chain_acquire_framebuffer(Co
+ 		return FramebufferID();
+ 	}
+ 
++	// Rebirth: until the console has shown the image before, but not for ever: out of sight it shows none.
++	if (swap_chain->latency_object != nullptr) {
++		static int long_waits = 0;
++		const uint64_t before = OS::get_singleton()->get_ticks_msec();
++		const DWORD result = WaitForSingleObjectEx(swap_chain->latency_object, uwp_latency_wait_msec, FALSE);
++		const uint64_t waited = OS::get_singleton()->get_ticks_msec() - before;
++		if (waited >= 90 && long_waits < 60) {
++			long_waits++;
++			print_line(vformat("D3D12: the console took %s %d ms to show an image", result == WAIT_TIMEOUT ? "over" : "about", waited));
++		}
++	}
++
+ 	const uint32_t buffer_index = swap_chain->d3d_swap_chain->GetCurrentBackBufferIndex();
+ 	DEV_ASSERT(buffer_index < swap_chain->framebuffers.size());
+ 	return swap_chain->framebuffers[buffer_index];
+@@ -3478,6 +3516,7 @@ RDD::ShaderID RenderingDeviceDriverD3D12::shader_create_from_container(const Ref
+ 	shader_info_in.root_signature_desc = shader_info_in.root_signature_deserializer->GetRootSignatureDesc();
+ 	shader_info_in.root_signature_crc = shader_refl_d3d12.root_signature_crc;
+ 	shader_info_in.root_signature_hash = _root_signature_hash(shader_refl_d3d12.root_signature_bytes);
++	shader_info_in.root_signature_bytes = shader_refl_d3d12.root_signature_bytes;
+ 
+ 	// Bookkeep.
+ 	ShaderInfo *shader_info_ptr = VersatileResource::allocate<ShaderInfo>(resources_allocator);
+@@ -4581,6 +4620,14 @@ struct CompilePriority {
+ };
+ #endif
+ 
++static thread_local bool making_recipes = false; // Rebirth: this thread is one of those that make them...
++static thread_local void *recipes_thread = nullptr; // ...and a handle of it that others can use.
++#ifdef UWP_ENABLED
++std::atomic<uint32_t> uwp_pipelines_made{ 0 }; // Compiled because the game asked for them. For the readout.
++std::atomic<uint32_t> uwp_pipelines_msec{ 0 };
++std::atomic<uint32_t> uwp_pipelines_waited_msec{ 0 }; // For the ones that were being made by others.
++#endif
++
+ static HRESULT _create_pipeline(ID3D12Device2 *p_device, const D3D12_PIPELINE_STATE_STREAM_DESC *p_desc, ID3D12PipelineState **r_pso) {
+ #ifdef UWP_ENABLED
+ 	return _create_pipeline_guarded(p_device, p_desc, r_pso);
+@@ -4623,7 +4670,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
+ 		r_result = _create_pipeline(p_device, &p_desc, pso.GetAddressOf());
+ 	}
+ 	const uint64_t took = OS::get_singleton()->get_ticks_usec() - started;
+-	if (took > 100000) {
++#ifdef UWP_ENABLED
++	if (!making_recipes) {
++		uwp_pipelines_made++;
++		uwp_pipelines_msec += uint32_t(took / 1000);
++	}
++#endif
++	if (took > 100000 && !making_recipes) {
+ 		print_line(vformat("D3D12: pipeline %s compiled in %d ms%s", String(name), took / 1000, pipeline_library ? ", now cached" : ""));
+ 	}
+ 	if (SUCCEEDED(r_result)) {
+@@ -4640,7 +4693,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
+ // Otherwise compiles it. The lock is never held while compiling.
+ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(uint64_t p_key, uint64_t p_check, ID3D12RootSignature *p_root_signature, uint64_t p_root_signature_hash, ID3D12Device2 *p_device, const D3D12_PIPELINE_STATE_STREAM_DESC &p_desc, D3D12_CACHED_PIPELINE_STATE *p_cached, HRESULT &r_result, SharedPipeline *&r_shared) {
+ 	r_shared = nullptr;
++#ifdef UWP_ENABLED
++	if (recipes_being_played && !making_recipes) {
++		recipes.mark_used(p_check);
++	}
++#endif
+ 
++	uint64_t wait_started = 0;
+ 	SharedPipeline *shared = nullptr;
+ 	bool found = false;
+ 	{
+@@ -4651,6 +4710,8 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+ 			shared->key = p_key;
+ 			shared->check = p_check;
+ 			shared->root_signature = p_root_signature;
++			shared->from_recipe = making_recipes;
++			shared->maker = recipes_thread;
+ 			shared->users = 1;
+ 			shared_pipelines.insert(p_check, shared);
+ 		} else if ((*existing)->key == p_key) {
+@@ -4660,11 +4721,28 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+ 				idle_shared_pipelines--;
+ 			}
+ 			shared->users++;
++#ifdef UWP_ENABLED
++			if (!shared->done) {
++				wait_started = OS::get_singleton()->get_ticks_usec();
++				if (shared->maker) {
++					SetThreadPriority((HANDLE)shared->maker, THREAD_PRIORITY_ABOVE_NORMAL);
++				}
++			}
++#endif
+ 			while (!shared->done) {
+ 				shared_pipelines_cond_var.wait(lock);
+ 			}
+ 		}
+ 	}
++#ifdef UWP_ENABLED
++	if (wait_started && !making_recipes) {
++		const uint64_t waited = OS::get_singleton()->get_ticks_usec() - wait_started;
++		uwp_pipelines_waited_msec += uint32_t(waited / 1000);
++		if (waited > 100000) {
++			print_line(vformat("D3D12: waited %d ms for pipeline %s", waited / 1000, String::num_uint64(p_key, 16).lpad(16, "0")));
++		}
++	}
++#endif
+ 
+ 	if (!shared) {
+ 		// Only one of the two hashes is the same. As good as impossible, but the wrong pipeline would be worse than a slow one.
+@@ -4675,7 +4753,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+ 		ComPtr<ID3D12PipelineState> pso = shared->pso;
+ 		r_result = shared->result;
+ 		if (SUCCEEDED(r_result)) {
+-			if (shared->compile_usec > 100000) {
++			if (shared->compile_usec > 100000 && !shared->from_recipe) {
+ 				print_line(vformat("D3D12: pipeline %s shared, %d ms saved", String::num_uint64(p_key, 16).lpad(16, "0"), shared->compile_usec / 1000));
+ 			}
+ 			r_shared = shared;
+@@ -4690,6 +4768,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+ 	const uint64_t took = OS::get_singleton()->get_ticks_usec() - started;
+ 	{
+ 		MutexLock lock(shared_pipelines_mutex);
++		shared->maker = nullptr;
+ 		shared->pso = pso;
+ 		shared->result = r_result;
+ 		shared->compile_usec = took;
+@@ -4741,6 +4820,290 @@ void RenderingDeviceDriverD3D12::_pipeline_release_shared(SharedPipeline *p_shar
+ 	}
+ }
+ 
++#ifdef UWP_ENABLED
++// ----- RECIPES -----
++
++// Rebirth: see PipelineRecipes. All there is in the description of a graphics pipeline except its code, without pointers.
++struct RecipeDescription {
++	struct Element {
++		char semantic[16];
++		UINT semantic_index;
++		DXGI_FORMAT format;
++		UINT slot;
++		UINT offset;
++		D3D12_INPUT_CLASSIFICATION slot_class;
++		UINT step_rate;
++	};
++
++	D3D12_PIPELINE_STATE_FLAGS flags;
++	UINT node_mask;
++	D3D12_INDEX_BUFFER_STRIP_CUT_VALUE strip_cut;
++	D3D12_PRIMITIVE_TOPOLOGY_TYPE topology;
++	D3D12_BLEND_DESC blend;
++	D3D12_DEPTH_STENCIL_DESC1 depth;
++	DXGI_FORMAT depth_format;
++	D3D12_RASTERIZER_DESC raster;
++	D3D12_RT_FORMAT_ARRAY targets;
++	DXGI_SAMPLE_DESC samples;
++	UINT sample_mask;
++	UINT element_count;
++	Element elements[D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT]; // Only the ones there are get written.
++};
++
++enum {
++	RECIPE_GRAPHICS = 1,
++	RECIPE_COMPUTE = 2,
++};
++
++void RenderingDeviceDriverD3D12::_keep_graphics_recipe(CD3DX12_PIPELINE_STATE_STREAM1 &p_desc, uint64_t p_check, const Vector<uint8_t> &p_root_signature) {
++	const D3D12_INPUT_LAYOUT_DESC *layout = &p_desc.InputLayout;
++	const D3D12_VIEW_INSTANCING_DESC *views = &p_desc.ViewInstancingDesc;
++	if (!recipes.is_open() || layout->NumElements > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT || views->ViewInstanceCount != 0) {
++		return;
++	}
++
++	RecipeDescription description;
++	memset(&description, 0, sizeof(description));
++	description.flags = *&p_desc.Flags;
++	description.node_mask = *&p_desc.NodeMask;
++	description.strip_cut = *&p_desc.IBStripCutValue;
++	description.topology = *&p_desc.PrimitiveTopologyType;
++	description.blend = *&p_desc.BlendState;
++	description.depth = *&p_desc.DepthStencilState;
++	description.depth_format = *&p_desc.DSVFormat;
++	description.raster = *&p_desc.RasterizerState;
++	description.targets = *&p_desc.RTVFormats;
++	description.samples = *&p_desc.SampleDesc;
++	description.sample_mask = *&p_desc.SampleMask;
++	description.element_count = layout->NumElements;
++	for (UINT i = 0; i < layout->NumElements; i++) {
++		const D3D12_INPUT_ELEMENT_DESC &from = layout->pInputElementDescs[i];
++		RecipeDescription::Element &to = description.elements[i];
++		if (strlen(from.SemanticName) >= sizeof(to.semantic)) {
++			return;
++		}
++		memcpy(to.semantic, from.SemanticName, strlen(from.SemanticName));
++		to.semantic_index = from.SemanticIndex;
++		to.format = from.Format;
++		to.slot = from.InputSlot;
++		to.offset = from.AlignedByteOffset;
++		to.slot_class = from.InputSlotClass;
++		to.step_rate = from.InstanceDataStepRate;
++	}
++
++	const D3D12_SHADER_BYTECODE *vertex = &p_desc.VS;
++	const D3D12_SHADER_BYTECODE *pixel = &p_desc.PS;
++	PipelineRecipes::Recipe recipe;
++	recipe.kind = RECIPE_GRAPHICS;
++	recipe.check = p_check;
++	recipe.codes[0] = { p_root_signature.ptr(), (size_t)p_root_signature.size() };
++	recipe.codes[1] = { (const uint8_t *)vertex->pShaderBytecode, vertex->BytecodeLength };
++	recipe.codes[2] = { (const uint8_t *)pixel->pShaderBytecode, pixel->BytecodeLength };
++	recipe.description = { (const uint8_t *)&description, offsetof(RecipeDescription, elements) + description.element_count * sizeof(RecipeDescription::Element) };
++	recipes.add(recipe);
++}
++
++void RenderingDeviceDriverD3D12::_keep_compute_recipe(const D3D12_SHADER_BYTECODE &p_code, uint64_t p_check, const Vector<uint8_t> &p_root_signature) {
++	PipelineRecipes::Recipe recipe;
++	recipe.kind = RECIPE_COMPUTE;
++	recipe.check = p_check;
++	recipe.codes[0] = { p_root_signature.ptr(), (size_t)p_root_signature.size() };
++	recipe.codes[1] = { (const uint8_t *)p_code.pShaderBytecode, p_code.BytecodeLength };
++	recipes.add(recipe);
++}
++
++void RenderingDeviceDriverD3D12::_useless_recipe(uint32_t p_index, const char *p_why, HRESULT p_result) {
++	if (recipes_useless++ < 8) { // The first ones tell enough.
++		print_line(vformat("Shader recipes: number %d is of no use: %s (0x%08x).", p_index, p_why, (uint64_t)(uint32_t)p_result));
++	}
++}
++
++// Compiles a pipeline the way it is when the game asks for it, which then finds it done or waits for what's left of it.
++void RenderingDeviceDriverD3D12::_make_recipe(uint32_t p_index, ID3D12Device2 *p_device) {
++	const PipelineRecipes::Recipe recipe = recipes.get(p_index);
++	{
++		MutexLock lock(shared_pipelines_mutex);
++		if (shared_pipelines.has(recipe.check)) {
++			return; // The game has been faster.
++		}
++	}
++
++	Vector<uint8_t> root_signature_bytes;
++	root_signature_bytes.resize(recipe.codes[0].size);
++	memcpy(root_signature_bytes.ptrw(), recipe.codes[0].data, recipe.codes[0].size);
++	const uint64_t root_signature_hash = _root_signature_hash(root_signature_bytes);
++	ComPtr<ID3D12RootSignature> root_signature;
++	{
++		MutexLock lock(recipe_root_signatures_mutex);
++		const RecipeRootSignature *existing = recipe_root_signatures.getptr(root_signature_hash);
++		if (existing) {
++			root_signature = existing->object;
++		} else if (SUCCEEDED(device->CreateRootSignature(0, root_signature_bytes.ptr(), root_signature_bytes.size(), IID_PPV_ARGS(root_signature.GetAddressOf())))) {
++			recipe_root_signatures.insert(root_signature_hash, { root_signature });
++		}
++	}
++	if (!root_signature) {
++		_useless_recipe(p_index, "its root signature is refused", device->GetDeviceRemovedReason());
++		return;
++	}
++
++	// The name is worked out again from what was put together: only if it's the same is it the same pipeline.
++	HRESULT result = E_FAIL;
++	SharedPipeline *shared = nullptr; // It's never let go of, so it stays for as long as the app.
++	D3D12_PIPELINE_STATE_STREAM_DESC stream = {};
++	const D3D12_SHADER_BYTECODE first = { recipe.codes[1].data, recipe.codes[1].size };
++	const D3D12_SHADER_BYTECODE second = { recipe.codes[2].data, recipe.codes[2].size };
++	if (recipe.kind == RECIPE_GRAPHICS) {
++		const RecipeDescription *description = (const RecipeDescription *)recipe.description.data;
++		const size_t least = offsetof(RecipeDescription, elements);
++		if (recipe.description.size < least || description->element_count > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT || recipe.description.size != least + description->element_count * sizeof(RecipeDescription::Element)) {
++			_useless_recipe(p_index, "its description isn't whole", S_OK);
++			return;
++		}
++		D3D12_INPUT_ELEMENT_DESC elements[D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT] = {};
++		for (UINT i = 0; i < description->element_count; i++) {
++			const RecipeDescription::Element &from = description->elements[i];
++			elements[i].SemanticName = from.semantic;
++			elements[i].SemanticIndex = from.semantic_index;
++			elements[i].Format = from.format;
++			elements[i].InputSlot = from.slot;
++			elements[i].AlignedByteOffset = from.offset;
++			elements[i].InputSlotClass = from.slot_class;
++			elements[i].InstanceDataStepRate = from.step_rate;
++		}
++		CD3DX12_PIPELINE_STATE_STREAM1 desc = {};
++		desc.Flags = description->flags;
++		desc.NodeMask = description->node_mask;
++		desc.pRootSignature = root_signature.Get();
++		(&desc.InputLayout)->pInputElementDescs = description->element_count ? elements : nullptr;
++		(&desc.InputLayout)->NumElements = description->element_count;
++		desc.IBStripCutValue = description->strip_cut;
++		desc.PrimitiveTopologyType = description->topology;
++		desc.VS = first;
++		desc.PS = second;
++		*static_cast<D3D12_BLEND_DESC *>(&desc.BlendState) = description->blend;
++		*static_cast<D3D12_DEPTH_STENCIL_DESC1 *>(&desc.DepthStencilState) = description->depth;
++		desc.DSVFormat = description->depth_format;
++		*static_cast<D3D12_RASTERIZER_DESC *>(&desc.RasterizerState) = description->raster;
++		*static_cast<D3D12_RT_FORMAT_ARRAY *>(&desc.RTVFormats) = description->targets;
++		desc.SampleDesc = description->samples;
++		desc.SampleMask = description->sample_mask;
++
++		PipelineKey key = _graphics_pipeline_key(desc);
++		const uint64_t name = key.hash;
++		key.value(root_signature_hash);
++		if (key.check != recipe.check) {
++			_useless_recipe(p_index, "it comes out as another one", S_OK);
++			return;
++		}
++		stream.pPipelineStateSubobjectStream = &desc;
++		stream.SizeInBytes = sizeof(desc);
++		_pipeline_create_shared(name, key.check, root_signature.Get(), root_signature_hash, p_device, stream, &desc.CachedPSO, result, shared);
++	} else if (recipe.kind == RECIPE_COMPUTE) {
++		struct {
++			CD3DX12_PIPELINE_STATE_STREAM_ROOT_SIGNATURE pRootSignature;
++			CD3DX12_PIPELINE_STATE_STREAM_CS CS;
++			CD3DX12_PIPELINE_STATE_STREAM_CACHED_PSO CachedPSO;
++		} desc; // As in compute_pipeline_create().
++		desc.pRootSignature = root_signature.Get();
++		desc.CS = first;
++
++		PipelineKey key;
++		key.value('C');
++		key.shader(first);
++		const uint64_t name = key.hash;
++		key.value(root_signature_hash);
++		if (key.check != recipe.check) {
++			_useless_recipe(p_index, "it comes out as another one", S_OK);
++			return;
++		}
++		stream.pPipelineStateSubobjectStream = &desc;
++		stream.SizeInBytes = sizeof(desc);
++		_pipeline_create_shared(name, key.check, root_signature.Get(), root_signature_hash, p_device, stream, &desc.CachedPSO, result, shared);
++	}
++	if (SUCCEEDED(result)) {
++		recipes_made++;
++	} else {
++		_useless_recipe(p_index, "it's refused", result);
++	}
++}
++
++void RenderingDeviceDriverD3D12::_make_recipes() {
++	HANDLE thread = nullptr;
++	DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &thread, THREAD_SET_INFORMATION, FALSE, 0);
++	recipes_thread = thread;
++	making_recipes = true;
++	ComPtr<ID3D12Device2> device_2;
++	device->QueryInterface(device_2.GetAddressOf());
++	const uint32_t count = recipes.get_count();
++	const uint32_t used = recipes.get_used_count();
++	while (device_2 && !recipes_quit) {
++		const uint32_t index = recipes_next++;
++		if (index == used && used > 0) {
++			print_line(vformat("Shader recipes: through the ones used before, %.1f s after they were read.", (OS::get_singleton()->get_ticks_usec() - recipes_started_usec) / 1000000.0));
++		}
++		if (index >= count) {
++			break;
++		}
++		// They give way to sound, drawing and the game, unless it's waiting for the one being made (see _pipeline_create_shared()).
++		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++		_make_recipe(index, device_2.Get());
++	}
++	recipes_thread = nullptr;
++	if (thread) {
++		CloseHandle(thread); // Nobody has it anymore: the ones that are done don't say who made them.
++	}
++	if (--recipes_threads_left == 0) {
++		recipes.forget_read();
++		DeleteFileW(recipes_marker.c_str());
++		if (!recipes_quit) {
++			const uint32_t made = recipes_made;
++			const uint32_t useless = recipes_useless;
++			print_line(vformat("Shader recipes: all gone through, %.1f s after they were read. %d made here, %d already asked for by the game, %d of no use.",
++					(OS::get_singleton()->get_ticks_usec() - recipes_started_usec) / 1000000.0, made, count - made - useless, useless));
++		}
++	}
++}
++
++void RenderingDeviceDriverD3D12::_open_recipes() {
++	const OS *os = OS::get_singleton();
++	if (!os->has_environment("GODOT_D3D12_RECIPES")) {
++		return;
++	}
++	const Char16String directory = os->get_environment("GODOT_D3D12_RECIPES").utf16();
++	const std::wstring path = std::wstring((const wchar_t *)directory.get_data(), directory.length());
++	recipes_started_usec = os->get_ticks_usec();
++	if (!recipes.open(path, os->get_environment("GODOT_D3D12_RECIPES_VERSION").utf8().get_data())) {
++		print_line("Shader recipes: the file can't be used.");
++		recipes.forget_read();
++		return;
++	}
++	recipes_marker = path + L"making.txt";
++	const uint32_t count = recipes.get_count();
++	const int threads = os->has_environment("GODOT_D3D12_RECIPES_THREADS") ? CLAMP(os->get_environment("GODOT_D3D12_RECIPES_THREADS").to_int(), 1, 8) : 3;
++	recipes_being_played = os->has_environment("GODOT_D3D12_RECIPES_BEING_PLAYED");
++	print_line(vformat("Shader recipes: %d, %d of them used before; %.1f MB, read in %.1f ms. %d threads to make them.", count, recipes.get_used_count(), recipes.get_bytes() / 1048576.0, (os->get_ticks_usec() - recipes_started_usec) / 1000.0, threads));
++	if (count == 0) {
++		recipes.forget_read();
++		DeleteFileW(recipes_marker.c_str());
++		return;
++	}
++	recipes_threads_left = threads;
++	for (int i = 0; i < threads; i++) {
++		recipes_threads.emplace_back([this]() { _make_recipes(); });
++	}
++}
++
++void RenderingDeviceDriverD3D12::_close_recipes() {
++	recipes_quit = true;
++	for (std::thread &thread : recipes_threads) {
++		thread.join();
++	}
++	recipes_threads.clear();
++	recipes.close();
++}
++#endif
++
+ /*******************/
+ /**** RENDERING ****/
+ /*******************/
+@@ -5913,6 +6276,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::render_pipeline_create(
+ 		const uint64_t name = key.hash;
+ 		key.value(shader_info_in->root_signature_hash);
+ 		pso = _pipeline_create_shared(name, key.check, shader_info_in->root_signature.Get(), shader_info_in->root_signature_hash, device_2.Get(), pssd, &pipeline_desc.CachedPSO, res, shared);
++#ifdef UWP_ENABLED
++		if (SUCCEEDED(res)) {
++			_keep_graphics_recipe(pipeline_desc, key.check, shader_info_in->root_signature_bytes);
++		}
++#endif
+ 	} else {
+ 		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = pipeline_desc.GraphicsDescV0();
+ 		res = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(pso.GetAddressOf()));
+@@ -6092,6 +6460,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::compute_pipeline_create(ShaderID p_s
+ 		const uint64_t name = key.hash;
+ 		key.value(shader_info_in->root_signature_hash);
+ 		pso = _pipeline_create_shared(name, key.check, shader_info_in->root_signature.Get(), shader_info_in->root_signature_hash, device_2.Get(), pssd, &pipeline_desc.CachedPSO, res, shared);
++#ifdef UWP_ENABLED
++		if (SUCCEEDED(res)) {
++			_keep_compute_recipe(*&pipeline_desc.CS, key.check, shader_info_in->root_signature_bytes);
++		}
++#endif
+ 	} else {
+ 		D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
+ 		desc.pRootSignature = shader_info_in->root_signature.Get();
+@@ -6676,6 +7049,7 @@ RenderingDeviceDriverD3D12::RenderingDeviceDriverD3D12(RenderingContextDriverD3D
+ RenderingDeviceDriverD3D12::~RenderingDeviceDriverD3D12() {
+ 	pipeline_store.close(); // It uses the device and the pipelines.
+ #ifdef UWP_ENABLED
++	_close_recipes();
+ 	gpu_watch.close();
+ #endif
+ 
+@@ -7171,6 +7545,9 @@ Error RenderingDeviceDriverD3D12::initialize(uint32_t p_device_index, uint32_t p
+ #endif
+ 
+ 	_open_pipeline_store();
++#ifdef UWP_ENABLED
++	_open_recipes();
++#endif
+ 
+ 	return OK;
+ }
+@@ -7197,6 +7574,21 @@ void RenderingDeviceDriverD3D12::_open_gpu_watch() {
+ 	if (!stall.is_empty() && SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(stall_fence.GetAddressOf())))) {
+ 		stall_countdown = 100;
+ 		stall_signal = stall == "signal";
++		stall_lost = stall == "lost";
++	}
++
++	// Rebirth: the engine would crash a moment after losing the GPU. Somebody waits for that, and the app starts again right away.
++	HANDLE lost = GpuWatchPlatform::give_up ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr;
++	if (lost && SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(lost_fence.GetAddressOf()))) && SUCCEEDED(lost_fence->SetEventOnCompletion(UINT64_MAX, lost))) {
++		std::thread([lost, the_device = device]() {
++			WaitForSingleObject(lost, INFINITE);
++			const HRESULT why = the_device->GetDeviceRemovedReason();
++			if (FAILED(why)) {
++				char line[64];
++				snprintf(line, sizeof(line), "The GPU was lost: 0x%08lx.\n", (unsigned long)why);
++				GpuWatchPlatform::give_up(line);
++			}
++		}).detach();
+ 	}
+ }
+ #endif
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.h b/drivers/d3d12/rendering_device_driver_d3d12.h
+index 48efde3a60..5a694ae683 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.h
++++ b/drivers/d3d12/rendering_device_driver_d3d12.h
+@@ -38,6 +38,7 @@
+ #include "core/templates/rb_map.h"
+ #include "core/templates/self_list.h"
+ #include "drivers/d3d12/gpu_watch_d3d12.h"
++#include "drivers/d3d12/pipeline_recipes.h"
+ #include "drivers/d3d12/pipeline_store_d3d12.h"
+ #include "drivers/d3d12/rendering_shader_container_d3d12.h"
+ #include "servers/rendering/rendering_device_driver.h"
+@@ -153,8 +154,14 @@ class RenderingDeviceDriverD3D12 : public RenderingDeviceDriver {
+ 		uint32_t users = 0; // Including those waiting for it to be done.
+ 		uint64_t compile_usec = 0;
+ 		uint64_t idle_since = 0; // Order in which it was left without users.
++		bool from_recipe = false;
++		void *maker = nullptr; // The thread in the background that's compiling it, to hurry it up. Null when it's done.
+ 	};
++#ifdef UWP_ENABLED
++	static const uint32_t MAX_IDLE_SHARED_PIPELINES = 4096; // Rebirth: the driver wouldn't keep any of them. All stay.
++#else
+ 	static const uint32_t MAX_IDLE_SHARED_PIPELINES = 64;
++#endif
+ 	HashMap<uint64_t, SharedPipeline *> shared_pipelines; // By 'check'.
+ 	uint32_t idle_shared_pipelines = 0;
+ 	uint64_t last_idle_shared_pipeline = 0;
+@@ -166,12 +173,38 @@ class RenderingDeviceDriverD3D12 : public RenderingDeviceDriver {
+ 	PipelineStoreD3D12 pipeline_store;
+ 	void _open_pipeline_store();
+ #ifdef UWP_ENABLED
++	// Rebirth: what each pipeline is made from is kept between runs, and threads in the background make them again.
++	PipelineRecipes recipes;
++	std::vector<std::thread> recipes_threads;
++	std::wstring recipes_marker; // A file that's there while they're being made.
++	uint64_t recipes_started_usec = 0;
++	std::atomic<uint32_t> recipes_next{ 0 };
++	std::atomic<uint32_t> recipes_made{ 0 };
++	std::atomic<uint32_t> recipes_useless{ 0 };
++	std::atomic<uint32_t> recipes_threads_left{ 0 };
++	std::atomic<bool> recipes_quit{ false };
++	bool recipes_being_played = false; // Not a run in which the game makes all of its shaders ready: what it asks for, it uses.
++	BinaryMutex recipe_root_signatures_mutex;
++	struct RecipeRootSignature { // Not by itself in the map: taking the address of a ComPtr empties it.
++		Microsoft::WRL::ComPtr<ID3D12RootSignature> object;
++	};
++	HashMap<uint64_t, RecipeRootSignature> recipe_root_signatures; // By their hash.
++	void _open_recipes();
++	void _close_recipes();
++	void _make_recipes();
++	void _make_recipe(uint32_t p_index, ID3D12Device2 *p_device);
++	void _useless_recipe(uint32_t p_index, const char *p_why, HRESULT p_result);
++	void _keep_graphics_recipe(CD3DX12_PIPELINE_STATE_STREAM1 &p_desc, uint64_t p_check, const Vector<uint8_t> &p_root_signature);
++	void _keep_compute_recipe(const D3D12_SHADER_BYTECODE &p_code, uint64_t p_check, const Vector<uint8_t> &p_root_signature);
++
+ 	GpuWatchD3D12 gpu_watch;
+ 	void _open_gpu_watch();
+ 	Microsoft::WRL::ComPtr<ID3D12Fence> stall_fence; // Only to try the watch: the GPU waits for it forever.
+ 	bool wait_for_own_queue = false; // As it was: a queue waits for semaphores it has signaled itself.
+ 	int stall_countdown = 0;
+ 	bool stall_signal = false;
++	bool stall_lost = false;
++	Microsoft::WRL::ComPtr<ID3D12Fence> lost_fence; // Rebirth: all fences jump to their last value when the GPU is lost.
+ #endif
+ 	D3D12_HEAP_TYPE dynamic_persistent_upload_heap = D3D12_HEAP_TYPE_UPLOAD;
+ 
+@@ -616,6 +649,7 @@ private:
+ 		UINT present_flags = 0;
+ 		UINT sync_interval = 1;
+ 		UINT creation_flags = 0;
++		void *latency_object = nullptr; // Rebirth: see swap_chain_acquire_framebuffer().
+ 		RenderPassID render_pass;
+ 		TightLocalVector<ID3D12Resource *> render_targets;
+ 		TightLocalVector<TextureInfo> render_targets_info;
+@@ -731,6 +765,7 @@ private:
+ 		const D3D12_ROOT_SIGNATURE_DESC *root_signature_desc = nullptr; // Owned by the deserializer.
+ 		uint32_t root_signature_crc = 0;
+ 		uint64_t root_signature_hash = 0;
++		Vector<uint8_t> root_signature_bytes; // Rebirth: for the recipes.
+ 	};
+ 
+ 	bool _shader_apply_specialization_constants(
+diff --git a/platform/windows/SCsub b/platform/windows/SCsub
+index d61af9b185..a59d4117ec 100644
+--- a/platform/windows/SCsub
++++ b/platform/windows/SCsub
+@@ -34,6 +34,7 @@ if env["uwp"]:
+         "windows_utils.cpp",
+         "display_server_uwp.cpp",
+         "godot_uwp.cpp",
++        "uwp_resume.cpp",
+         "crash_handler_uwp.cpp",
+     ]
+ else:
+diff --git a/platform/windows/display_server_uwp.cpp b/platform/windows/display_server_uwp.cpp
+index 7f94a9d583..cac31164ed 100644
+--- a/platform/windows/display_server_uwp.cpp
++++ b/platform/windows/display_server_uwp.cpp
+@@ -31,13 +31,18 @@
+ #include "display_server_uwp.h"
+ 
+ #include "key_mapping_windows.h"
++#include "uwp_resume.h"
+ 
++#include "core/config/engine.h"
+ #include "core/input/input.h"
+ #include "core/input/input_event.h"
+ #include "core/os/os.h"
+ #include "scene/gui/control.h"
++#include "scene/gui/label.h"
++#include "scene/main/canvas_layer.h"
+ #include "scene/main/scene_tree.h"
+ #include "scene/main/window.h"
++#include "servers/audio/audio_server.h"
+ #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+ #include "servers/rendering/rendering_device.h"
+ 
+@@ -118,7 +123,66 @@ void DisplayServerUWP::_dispatch_input_events(const Ref<InputEvent> &p_event) {
+ }
+ 
+ bool DisplayServerUWP::has_feature(DisplayServerEnums::Feature p_feature) const {
+-	return p_feature == DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE;
++	return p_feature == DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE || p_feature == DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD;
++}
++
++// Rebirth: a text field asks for these as it opens and closes.
++void DisplayServerUWP::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
++	typing = true;
++	keyboard_gone = 0;
++	uwp::show_keyboard(true);
++}
++
++void DisplayServerUWP::virtual_keyboard_hide() {
++	if (typing) {
++		typing = false;
++		uwp::show_keyboard(false);
++	}
++}
++
++void DisplayServerUWP::_type(Key p_key, char32_t p_character) {
++	if (p_key != Key::NONE) {
++		print_line(vformat("keyboard: %s", keycode_get_string(p_key)));
++	}
++	for (int pressed = 1; pressed >= 0; pressed--) {
++		Ref<InputEventKey> k;
++		k.instantiate();
++		k->set_window_id(DisplayServerEnums::MAIN_WINDOW_ID);
++		k->set_pressed(pressed == 1);
++		k->set_keycode(p_key);
++		k->set_physical_keycode(p_key);
++		k->set_key_label(p_key);
++		k->set_unicode(p_character);
++		Input::get_singleton()->parse_input_event(k);
++	}
++}
++
++// While something is typed the controller is on the console's keyboard: the game would take the same buttons for its menu, and
++// open the field again with the one that has just closed it. With no keyboard on the screen, A brings it and B leaves the field,
++// which the game only closes with the keys of a real one.
++void DisplayServerUWP::_type_with_pad(uwp::GamepadState *r_pads) {
++	uint32_t buttons = 0;
++	for (int i = 0; i < uwp::MAX_GAMEPADS; i++) {
++		buttons |= r_pads[i].buttons;
++	}
++	const uint32_t pressed = buttons & ~pad_before;
++	pad_before = buttons;
++	if (typing && keyboard_gone != 0 && OS::get_singleton()->get_ticks_msec() - keyboard_gone > 300) {
++		keyboard_gone = 0;
++		_type(Key::ESCAPE); // Closed, and no Enter with it.
++	} else if (typing && !keyboard_there && keyboard_gone == 0) {
++		if (pressed & 0x8) {
++			_type(Key::ESCAPE);
++		} else if (pressed & 0x4) {
++			uwp::show_keyboard(true);
++		}
++	}
++	pad_lent = typing || (pad_lent && buttons != 0);
++	for (int i = 0; pad_lent && i < uwp::MAX_GAMEPADS; i++) {
++		const bool connected = r_pads[i].connected;
++		r_pads[i] = uwp::GamepadState();
++		r_pads[i].connected = connected;
++	}
+ }
+ 
+ Error DisplayServerUWP::file_dialog_show(const String &p_title, const String &p_current_directory, const String &p_filename, bool p_show_hidden, DisplayServerEnums::FileDialogMode p_mode, const Vector<String> &p_filters, const Callable &p_callback, DisplayServerEnums::WindowID p_window_id) {
+@@ -224,6 +288,12 @@ void DisplayServerUWP::_handle_event(const uwp::Event &p_event) {
+ 		case uwp::EventType::KEY_UP: {
+ 			const bool pressed = p_event.type == uwp::EventType::KEY_DOWN;
+ 			const Key keycode = KeyMappingWindows::get_keysym((unsigned int)p_event.a);
++			if (typing && p_event.a == VK_RETURN) {
++				if (pressed) {
++					_type(Key::KP_ENTER); // Rebirth: Enter is the game's START too, that would open the field again.
++				}
++				break;
++			}
+ 
+ 			Ref<InputEventKey> k;
+ 			k.instantiate();
+@@ -237,6 +307,16 @@ void DisplayServerUWP::_handle_event(const uwp::Event &p_event) {
+ 		} break;
+ 
+ 		case uwp::EventType::CHARACTER:
++			// Rebirth: they were dropped. Enter, Backspace and the like come as keys too, and are taken from there.
++			if (typing && p_event.a >= 32 && p_event.a != 127 && (p_event.a < 0xd800 || p_event.a > 0xdfff)) {
++				_type(Key::NONE, (char32_t)p_event.a);
++			}
++			break;
++
++		case uwp::EventType::KEYBOARD:
++			print_line(vformat("keyboard: %s", p_event.a != 0 ? "on the screen" : "gone"));
++			keyboard_there = p_event.a != 0;
++			keyboard_gone = !keyboard_there && typing ? OS::get_singleton()->get_ticks_msec() : 0;
+ 			break;
+ 
+ 		case uwp::EventType::FOCUS:
+@@ -296,11 +376,94 @@ void DisplayServerUWP::_log_focus_owner() {
+ 	print_verbose(vformat("UWP: focus -> %s", focus ? String(focus->get_path()) + " (" + focus->get_class() + ")" : String("<none>")));
+ }
+ 
++// Rebirth: with the word "mando-de-prueba" in options.txt the game can be tried from a PC. The words of
++// <LocalState>\\mando.txt are then pressed one after another as on a controller, each for its milliseconds, and the file
++// is taken away: "menu:120 espera:800 derecha+b:2000 a". Buttons joined by "+" are held together.
++bool uwp_test_pad = false;
++
++static void play_test_pad(uwp::GamepadState &r_pad) {
++	struct Step {
++		uint32_t buttons = 0;
++		float x = 0, y = 0, left = 0, right = 0;
++		ULONGLONG msec = 0;
++	};
++	static const struct {
++		const char *name;
++		uint32_t button;
++	} names[] = { { "menu", 0x1 }, { "vista", 0x2 }, { "a", 0x4 }, { "b", 0x8 }, { "x", 0x10 }, { "y", 0x20 }, { "arriba", 0x40 }, { "abajo", 0x80 },
++		{ "izquierda", 0x100 }, { "derecha", 0x200 }, { "lb", 0x400 }, { "rb", 0x800 }, { "l3", 0x1000 }, { "r3", 0x2000 } };
++	static std::vector<Step> steps;
++	static size_t at = 0;
++	static ULONGLONG until = 0;
++	static ULONGLONG looked = 0;
++
++	const ULONGLONG now = GetTickCount64();
++	r_pad.connected = true;
++	if (at >= steps.size()) {
++		if (now - looked < 200) {
++			return;
++		}
++		looked = now;
++		const std::wstring path = std::wstring(uwp::get_local_dir()) + L"mando.txt";
++		HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++		if (file == INVALID_HANDLE_VALUE) {
++			return; // None, or still on its way.
++		}
++		char buffer[8192] = {};
++		DWORD read = 0;
++		ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
++		CloseHandle(file);
++		if (read == 0) {
++			return;
++		}
++		DeleteFileW(path.c_str());
++		print_line(vformat("test pad: %s", String::utf8(buffer, read).strip_edges()));
++		steps.clear();
++		at = 0;
++		for (const String &word : String::utf8(buffer, read).replace("\r", " ").replace("\n", " ").split(" ", false)) {
++			Step step;
++			const PackedStringArray parts = word.split(":");
++			step.msec = parts.size() > 1 ? parts[1].to_int() : 120;
++			for (const String &one : parts[0].split("+", false)) {
++				for (const auto &name : names) {
++					if (one == name.name) {
++						step.buttons |= name.button;
++					}
++				}
++				step.left = one == "lt" ? 1.0f : step.left;
++				step.right = one == "rt" ? 1.0f : step.right;
++				step.x = one == "palanca-derecha" ? 1.0f : (one == "palanca-izquierda" ? -1.0f : step.x);
++				step.y = one == "palanca-arriba" ? 1.0f : (one == "palanca-abajo" ? -1.0f : step.y);
++			}
++			steps.push_back(step);
++			steps.push_back(Step());
++			steps[steps.size() - 1].msec = parts[0] == "espera" ? 0 : 60; // Let go of between one and the next.
++		}
++		until = steps.empty() ? 0 : now + steps[0].msec;
++	}
++	while (at < steps.size() && now >= until) {
++		at++;
++		until = at < steps.size() ? now + steps[at].msec : 0;
++	}
++	if (at < steps.size()) {
++		r_pad.buttons |= steps[at].buttons;
++		r_pad.left_x = steps[at].x != 0 ? steps[at].x : r_pad.left_x;
++		r_pad.left_y = steps[at].y != 0 ? steps[at].y : r_pad.left_y;
++		r_pad.left_trigger = MAX(r_pad.left_trigger, steps[at].left);
++		r_pad.right_trigger = MAX(r_pad.right_trigger, steps[at].right);
++	}
++}
++
+ void DisplayServerUWP::_process_gamepads() {
+ 	Input *input = Input::get_singleton();
+ 
+ 	uwp::GamepadState current[uwp::MAX_GAMEPADS];
+ 	uwp::poll_gamepads(current);
++	if (uwp_test_pad) {
++		play_test_pad(current[0]);
++	}
++	UwpResume::use_pads(current);
++	_type_with_pad(current);
+ 
+ 	for (int i = 0; i < uwp::MAX_GAMEPADS; i++) {
+ 		const uwp::GamepadState &prev = gamepads[i];
+@@ -325,6 +488,10 @@ void DisplayServerUWP::_process_gamepads() {
+ 			if (was != is || !prev.connected) {
+ 				if (was != is) {
+ 					print_verbose(vformat("UWP: gamepad %d button %d %s", i, (int)m.button, is ? "down" : "up"));
++					if (is && m.button == JoyButton::RIGHT_STICK) {
++						readout_shown = !readout_shown; // The game is still given the button.
++						print_line(vformat("FPS readout %s", readout_shown ? "on" : "off"));
++					}
+ 					if (!is) {
+ 						_log_focus_owner();
+ 					}
+@@ -368,8 +535,82 @@ void DisplayServerUWP::_process_gamepads() {
+ 	}
+ }
+ 
++extern std::atomic<uint32_t> uwp_pipelines_made; // rendering_device_driver_d3d12.cpp: the ones the game had to wait for...
++extern std::atomic<uint32_t> uwp_pipelines_msec; // ...how long they took...
++extern std::atomic<uint32_t> uwp_pipelines_waited_msec; // ...and how long it waited for others already under way.
++
++// The readout is a node of the engine's own over the game's picture. Every ten seconds the log is told how it went,
++// so that the console's pace can be read without a capture, which slows the game down.
++void DisplayServerUWP::_update_readout() {
++	SceneTree *tree = SceneTree::get_singleton();
++	if (!tree || !tree->get_root() || !tree->get_current_scene()) {
++		return; // Nothing is played yet.
++	}
++	Label *label = ObjectDB::get_instance<Label>(readout_label);
++	if (!label) {
++		CanvasLayer *layer = memnew(CanvasLayer);
++		layer->set_name("XboxReadout");
++		layer->set_layer(1000);
++		label = memnew(Label);
++		label->set_name("Fps");
++		label->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
++		label->add_theme_font_size_override("font_size", 5);
++		label->add_theme_constant_override("outline_size", 2);
++		label->add_theme_color_override("font_color", Color(1, 1, 1));
++		label->add_theme_color_override("font_outline_color", Color(0, 0, 0));
++		layer->add_child(label);
++		tree->get_root()->add_child(layer);
++		// Within what any television shows, and over the title's line of copyright.
++		label->set_v_grow_direction(Control::GROW_DIRECTION_BEGIN);
++		label->set_anchors_preset(Control::PRESET_BOTTOM_LEFT);
++		label->set_offset(SIDE_LEFT, 12);
++		label->set_offset(SIDE_TOP, -20);
++		label->set_offset(SIDE_BOTTOM, -20);
++		readout_label = label->get_instance_id();
++	}
++	if (label->is_visible() != readout_shown) {
++		label->set_visible(readout_shown);
++	}
++
++	Engine *engine = Engine::get_singleton();
++	const uint64_t now = OS::get_singleton()->get_ticks_usec();
++	if (readout_last_usec != 0) {
++		readout_longest_usec = MAX(readout_longest_usec, now - readout_last_usec);
++	}
++	readout_last_usec = now;
++	if (AudioServer *audio = AudioServer::get_singleton()) {
++		readout_loudest = MAX(readout_loudest, MAX(audio->get_bus_peak_volume_left_db(0, 0), audio->get_bus_peak_volume_right_db(0, 0)));
++	}
++	if (now - readout_usec < 1000000) {
++		return;
++	}
++	const uint64_t drawn = engine->get_frames_drawn();
++	const uint64_t physics = engine->get_physics_frames();
++	if (readout_usec != 0) {
++		const double seconds = (now - readout_usec) / 1000000.0;
++		const double fps = (drawn - readout_drawn) / seconds;
++		const double speed = (physics - readout_physics) / seconds / engine->get_physics_ticks_per_second();
++		label->set_text(vformat("%.1f FPS  %.2fx", fps, speed));
++		readout_lowest = readout_seconds == 0 ? fps : MIN(readout_lowest, fps);
++		readout_sum += fps;
++		readout_seconds++;
++		if (readout_seconds == 10) {
++			print_line(vformat("fps: %.1f of ten seconds, the lowest second %.1f, the longest picture %.1f ms, speed %.2fx, the loudest sound %.1f dB, %d shaders compiled meanwhile (%d ms, and %d waiting)", readout_sum / readout_seconds, readout_lowest, readout_longest_usec / 1000.0, speed, readout_loudest, uwp_pipelines_made.exchange(0), uwp_pipelines_msec.exchange(0), uwp_pipelines_waited_msec.exchange(0)));
++			readout_seconds = 0;
++			readout_sum = 0.0;
++			readout_longest_usec = 0;
++			readout_loudest = -200.0f;
++		}
++	}
++	readout_usec = now;
++	readout_drawn = drawn;
++	readout_physics = physics;
++}
++
+ void DisplayServerUWP::process_events() {
+ 	uwp::process_events();
++	_update_readout();
++	UwpResume::step();
+ 
+ 	uwp::Event event;
+ 	while (uwp::poll_event(event)) {
+@@ -385,6 +626,7 @@ DisplayServerUWP::DisplayServerUWP(const String &p_rendering_driver, DisplayServ
+ 	r_error = OK;
+ 	rendering_driver = p_rendering_driver;
+ 
++	KeyMappingWindows::initialize(); // Rebirth: without it no key of a keyboard is known.
+ 	Input::get_singleton()->set_event_dispatch_function(_dispatch_input_events);
+ 	Input::get_singleton()->add_joy_mapping(UWP_GAMEPAD_MAPPING, true);
+ 
+diff --git a/platform/windows/display_server_uwp.h b/platform/windows/display_server_uwp.h
+index 087c9c68b0..3a6a73b3db 100644
+--- a/platform/windows/display_server_uwp.h
++++ b/platform/windows/display_server_uwp.h
+@@ -67,8 +67,30 @@ class DisplayServerUWP : public DisplayServerHeadless {
+ 	uint64_t rumble_asked[uwp::MAX_GAMEPADS] = {};
+ 	uint64_t rumble_until[uwp::MAX_GAMEPADS] = {};
+ 
++	// Rebirth's readout: pictures a second and the speed of play, shown from the start; R3 turns it off and on.
++	ObjectID readout_label;
++	bool readout_shown = true;
++	uint64_t readout_usec = 0; // Since when the second now under way is counted...
++	uint64_t readout_drawn = 0;
++	uint64_t readout_physics = 0;
++	uint64_t readout_last_usec = 0;
++	uint64_t readout_longest_usec = 0; // ...and since the last line in the log.
++	double readout_lowest = 0.0;
++	double readout_sum = 0.0;
++	int readout_seconds = 0;
++	float readout_loudest = -200.0f;
++	void _update_readout();
++
+ 	void _handle_event(const uwp::Event &p_event);
+ 	void _process_gamepads();
++	// Rebirth: a text field is open...
++	bool typing = false;
++	bool keyboard_there = false; // ...whether the console's keyboard is on the screen...
++	uint64_t keyboard_gone = 0; // ...when it went...
++	uint32_t pad_before = 0; // ...and the controller's buttons, which aren't the game's until they are let go of.
++	bool pad_lent = false;
++	void _type(Key p_key, char32_t p_character = 0);
++	void _type_with_pad(uwp::GamepadState *r_pads);
+ 	void _send_window_event(DisplayServerEnums::WindowEvent p_event);
+ 	void _log_focus_owner();
+ 
+@@ -114,6 +136,10 @@ public:
+ 
+ 	Point2i mouse_get_position() const override { return mouse_position; }
+ 
++	void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override;
++	void virtual_keyboard_hide() override;
++	int virtual_keyboard_get_height() const override { return 0; }
++
+ 	void process_events() override;
+ 
+ 	DisplayServerUWP(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error);
+diff --git a/platform/windows/godot_uwp.cpp b/platform/windows/godot_uwp.cpp
+index b6b12debdc..5e9bca8879 100644
+--- a/platform/windows/godot_uwp.cpp
++++ b/platform/windows/godot_uwp.cpp
+@@ -30,19 +30,30 @@
+ 
+ #include "os_windows.h"
+ #include "uwp_bridge.h"
++#include "uwp_resume.h"
+ 
+ #include "core/config/engine.h"
++#include "core/io/dir_access.h"
++#include "core/io/image.h"
+ #include "core/io/logger.h"
++#include "core/io/zip_io.h"
+ #include "core/os/thread.h"
+ #include "core/profiling/profiling.h"
+ #ifdef D3D12_ENABLED
+ #include "drivers/d3d12/gpu_watch_platform.h"
+ #endif
++#ifdef D3D12_ENABLED
++#include "drivers/d3d12/pipeline_recipes.h"
++#endif
+ #include "main/main.h"
++#include "scene/resources/material.h"
++#include "scene/resources/shader.h"
++#include "servers/rendering/rendering_server.h"
+ 
+ #include <appmodel.h>
+ #include <dxgi1_4.h>
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <clocale>
+ #include <mutex>
+@@ -113,6 +124,8 @@ static void crash_describe(DWORD64 p_address, char *r_out, size_t p_size) {
+ 	snprintf(r_out, p_size, "%ls+0x%llx", name ? name + 1 : module, (unsigned long long)(p_address - (DWORD64)base));
+ }
+ 
++static std::atomic<bool> gpu_gone = { false }; // Rebirth: the app is about to be started again.
++
+ static LONG CALLBACK crash_tracer(EXCEPTION_POINTERS *p_info) {
+ 	const DWORD code = p_info->ExceptionRecord->ExceptionCode;
+ 	switch (code) {
+@@ -127,6 +140,9 @@ static LONG CALLBACK crash_tracer(EXCEPTION_POINTERS *p_info) {
+ 		default:
+ 			return EXCEPTION_CONTINUE_SEARCH;
+ 	}
++	if (gpu_gone) {
++		Sleep(INFINITE); // What falls now is what was left of the lost GPU, and it would take the app with it before it's asked to start again.
++	}
+ 	static volatile LONG reported = 0;
+ 	if (InterlockedIncrement(&reported) > 8) {
+ 		return EXCEPTION_CONTINUE_SEARCH;
+@@ -363,6 +379,7 @@ public:
+ 		}
+ 		if (len > 0) {
+ 			boot_log(buffer);
++			UwpResume::told(buffer);
+ 		}
+ 		// Safety net: Xbox ends a launch whose window is not shown within a few seconds (0x800705B4).
+ 		// A cold shader cache can keep the boot splash away longer than that; show the window anyway.
+@@ -431,6 +448,450 @@ static std::vector<std::string> read_options() {
+ 	return words;
+ }
+ 
++// Super Metroid: Rebirth. What a launcher would tell the game on a PC is told here, as the game itself is not changed:
++//  - RECOMPLAUNCHER_DATA: the one folder everything of the player's is kept in (saves, options, mods, recordings).
++//    The package's own folder can't be written to once the package has been updated.
++//  - RECOMPLAUNCHER: it isn't for the game to look for newer releases of itself.
++//  - --assets=: the assets made from the player's own ROM, read as they are.
++// The words in options.txt that begin with "--" are arguments for the game (--record=, --play=).
++static bool folder_exists(const std::wstring &p_path) {
++	const DWORD attributes = GetFileAttributesW(p_path.c_str());
++	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
++}
++
++// The game's assets, made from the player's own ROM, aren't in the package: they are put in LocalState as one file,
++// assets.zip, by the port's script or by hand in Device Portal, and unpacked here into <LocalState>\\assets the first
++// time. One file, because Device Portal takes minutes for fifteen thousand; and not in the package, because the room
++// the console gives an update is worked out from what its files weigh, and these fill much more than they weigh.
++// Meanwhile a picture of the package's says what is going on: preparing, or what's missing.
++static std::wstring rebirth_data; // LocalState, with no backslash at the end.
++static std::atomic<uint32_t> assets_written = { 0 };
++static std::atomic<bool> assets_failed = { false };
++
++static void show_notice(const char *p_name) {
++	const String path = String::utf16((const char16_t *)uwp::get_install_dir()).replace_char('\\', '/') + "Avisos/" + p_name;
++	Ref<Image> image;
++	image.instantiate();
++	const Vector<uint8_t> data = FileAccess::get_file_as_bytes(path);
++	if (data.is_empty() || image->load_png_from_buffer(data) != OK) {
++		boot_log((std::string("rebirth: no picture ") + p_name).c_str());
++		return;
++	}
++	RenderingServer::get_singleton()->set_boot_image_with_stretch(image, Color(0, 0, 0), RSE::SPLASH_STRETCH_MODE_KEEP, true);
++	uwp::activate_window();
++	uwp::process_events();
++}
++
++static std::wstring utf8_to_wide(const std::string &p_text) {
++	const int len = MultiByteToWideChar(CP_UTF8, 0, p_text.c_str(), (int)p_text.size(), nullptr, 0);
++	std::wstring out(len, L'\0');
++	MultiByteToWideChar(CP_UTF8, 0, p_text.c_str(), (int)p_text.size(), out.data(), len);
++	return out;
++}
++
++static void fail_assets(const std::string &p_why) {
++	if (!assets_failed.exchange(true)) {
++		boot_log(("rebirth: the assets could not be unpacked: " + p_why).c_str());
++	}
++}
++
++// Only folders of this name's making are taken away: <LocalState>\\assets.viejo and <LocalState>\\assets.nuevo.
++static void remove_folder(const std::wstring &p_folder) {
++	WIN32_FIND_DATAW found = {};
++	HANDLE search = FindFirstFileExW((p_folder + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
++	if (search != INVALID_HANDLE_VALUE) {
++		do {
++			const std::wstring name = found.cFileName;
++			if (name == L"." || name == L"..") {
++				continue;
++			}
++			const std::wstring path = p_folder + L"\\" + name;
++			if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
++				remove_folder(path);
++			} else {
++				DeleteFileW(path.c_str());
++			}
++		} while (FindNextFileW(search, &found));
++		FindClose(search);
++	}
++	RemoveDirectoryW(p_folder.c_str());
++}
++
++// One of several that share the work: writes every file of the archive whose number leaves p_at when divided by p_of.
++static void unpack_share(const std::string &p_zip, const std::wstring &p_to, int p_at, int p_of) {
++	// The engine's minizip has no reading of its own: it's given the engine's.
++	Ref<FileAccess> source;
++	zlib_filefunc_def io = zipio_create_io(&source);
++	unzFile zip = unzOpen2(p_zip.c_str(), &io);
++	if (!zip) {
++		fail_assets("the archive could not be opened");
++		return;
++	}
++	std::vector<char> buffer(256 * 1024);
++	int number = 0;
++	for (int result = unzGoToFirstFile(zip); result == UNZ_OK && !assets_failed; result = unzGoToNextFile(zip), number++) {
++		if (number % p_of != p_at) {
++			continue;
++		}
++		char name[1024] = {};
++		unz_file_info64 info = {};
++		if (unzGetCurrentFileInfo64(zip, &info, name, sizeof(name) - 1, nullptr, 0, nullptr, 0) != UNZ_OK) {
++			fail_assets("a file's name could not be read");
++			break;
++		}
++		std::string path = name;
++		if (path.empty() || path.back() == '/' || path.find("..") != std::string::npos || path.find(':') != std::string::npos) {
++			assets_written++; // A folder, or a name that has no place among the assets.
++			continue;
++		}
++		for (char &letter : path) {
++			letter = letter == '/' ? '\\' : letter;
++		}
++		if (unzOpenCurrentFile(zip) != UNZ_OK) {
++			fail_assets(path + " could not be opened in the archive");
++			break;
++		}
++		HANDLE file = CreateFileW((p_to + L"\\" + utf8_to_wide(path)).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++		if (file == INVALID_HANDLE_VALUE) {
++			fail_assets(path + " could not be written, error " + std::to_string(GetLastError()));
++			unzCloseCurrentFile(zip);
++			break;
++		}
++		uint64_t whole = 0;
++		int read = 0;
++		while ((read = unzReadCurrentFile(zip, buffer.data(), (unsigned int)buffer.size())) > 0) {
++			DWORD written = 0;
++			if (!WriteFile(file, buffer.data(), (DWORD)read, &written, nullptr) || written != (DWORD)read) {
++				fail_assets(path + " could not be written whole, error " + std::to_string(GetLastError()));
++				break;
++			}
++			whole += written;
++		}
++		CloseHandle(file);
++		// The archive's own check of the file (CRC) is answered as it's closed.
++		if (read < 0 || unzCloseCurrentFile(zip) != UNZ_OK || whole != info.uncompressed_size) {
++			fail_assets(path + " is damaged in the archive");
++			break;
++		}
++		assets_written++;
++	}
++	unzClose(zip);
++}
++
++static bool unpack_assets() {
++	const ULONGLONG began = GetTickCount64();
++	const std::wstring zip_path = rebirth_data + L"\\assets.zip";
++	const std::wstring to = rebirth_data + L"\\assets.nuevo";
++	std::string zip_name = wide_to_utf8(zip_path.c_str());
++	for (char &letter : zip_name) {
++		letter = letter == '\\' ? '/' : letter;
++	}
++	assets_written = 0;
++	assets_failed = false;
++	show_notice("preparando.png");
++	remove_folder(rebirth_data + L"\\assets.viejo");
++	remove_folder(to); // What a run that was cut short left.
++
++	// The folders first, so that nobody has to wait for them.
++	Ref<FileAccess> source;
++	zlib_filefunc_def io = zipio_create_io(&source);
++	unzFile zip = unzOpen2(zip_name.c_str(), &io);
++	unz_global_info64 about = {};
++	if (!zip || unzGetGlobalInfo64(zip, &about) != UNZ_OK) {
++		fail_assets("the archive is not one, or not whole");
++		if (zip) {
++			unzClose(zip);
++		}
++		return false;
++	}
++	CreateDirectoryW(to.c_str(), nullptr);
++	HashSet<String> made;
++	for (int result = unzGoToFirstFile(zip); result == UNZ_OK; result = unzGoToNextFile(zip)) {
++		char name[1024] = {};
++		unz_file_info64 info = {};
++		if (unzGetCurrentFileInfo64(zip, &info, name, sizeof(name) - 1, nullptr, 0, nullptr, 0) != UNZ_OK) {
++			break;
++		}
++		const std::string path = name;
++		if (path.find("..") != std::string::npos || path.find(':') != std::string::npos) {
++			continue;
++		}
++		for (size_t at = path.find('/'); at != std::string::npos; at = path.find('/', at + 1)) {
++			const std::string folder = path.substr(0, at);
++			if (made.has(folder.c_str())) {
++				continue;
++			}
++			made.insert(folder.c_str());
++			std::wstring wide = utf8_to_wide(folder);
++			for (wchar_t &letter : wide) {
++				letter = letter == L'/' ? L'\\' : letter;
++			}
++			CreateDirectoryW((to + L"\\" + wide).c_str(), nullptr);
++		}
++	}
++	unzClose(zip);
++
++	const uint32_t files = (uint32_t)about.number_entry;
++	boot_log(("rebirth: unpacking " + std::to_string(files) + " assets into " + std::to_string((int)made.size()) + " folders").c_str());
++	const int hands = 4;
++	std::vector<std::thread> workers;
++	for (int i = 0; i < hands; i++) {
++		workers.emplace_back(unpack_share, zip_name, to, i, hands);
++	}
++	uint32_t told = 0;
++	while (assets_written < files && !assets_failed) {
++		uwp::process_events(); // So that the system sees the app alive.
++		Sleep(30);
++		const uint32_t tenth = files ? assets_written * 10 / files : 10;
++		if (tenth != told) {
++			told = tenth;
++			char line[96];
++			snprintf(line, sizeof(line), "rebirth: assets %u of %u, %.1f s", (unsigned int)assets_written, files, (GetTickCount64() - began) / 1000.0);
++			boot_log(line);
++		}
++	}
++	for (std::thread &one : workers) {
++		one.join();
++	}
++	if (assets_failed) {
++		remove_folder(to); // Its room back, for the next try.
++		return false;
++	}
++
++	// All of it is there: only now does it take the place of any older one.
++	const std::wstring place = rebirth_data + L"\\assets";
++	if (folder_exists(place) && !MoveFileExW(place.c_str(), (rebirth_data + L"\\assets.viejo").c_str(), 0)) {
++		fail_assets("the older ones could not be put aside, error " + std::to_string(GetLastError()));
++		return false;
++	}
++	if (!MoveFileExW(to.c_str(), place.c_str(), 0)) {
++		fail_assets("they could not be put in their place, error " + std::to_string(GetLastError()));
++		return false;
++	}
++	DeleteFileW(zip_path.c_str());
++	remove_folder(rebirth_data + L"\\assets.viejo");
++	char line[96];
++	snprintf(line, sizeof(line), "rebirth: %u assets unpacked in %.1f s", files, (GetTickCount64() - began) / 1000.0);
++	boot_log(line);
++	return true;
++}
++
++// Whether the archive is there and whole: Device Portal still holds the file while it's on its way.
++static bool archive_is_here() {
++	static LONGLONG last = -1;
++	HANDLE file = CreateFileW((rebirth_data + L"\\assets.zip").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (file == INVALID_HANDLE_VALUE) {
++		last = -1;
++		return false;
++	}
++	LARGE_INTEGER size = {};
++	GetFileSizeEx(file, &size);
++	CloseHandle(file);
++	const bool still = size.QuadPart > 0 && size.QuadPart == last;
++	last = size.QuadPart;
++	return still;
++}
++
++// The assets, in place before the game asks for them. Without any, says so on screen and waits for them to arrive:
++// the game then goes on by itself. Only ends the app if it's closed meanwhile.
++static bool prepare_assets() {
++	const bool packaged = folder_exists(std::wstring(uwp::get_install_dir()) + L"assets");
++	bool told = false;
++	for (int turn = 0;; turn++) {
++		if (archive_is_here() || (turn == 0 && (Sleep(700), archive_is_here()))) {
++			if (unpack_assets()) {
++				return true;
++			}
++			show_notice("fallo.png");
++			// The archive is left as it is; another one, or a new start, is waited for.
++			MoveFileExW((rebirth_data + L"\\assets.zip").c_str(), (rebirth_data + L"\\assets-malo.zip").c_str(), MOVEFILE_REPLACE_EXISTING);
++			told = true;
++		}
++		if (packaged || folder_exists(rebirth_data + L"\\assets")) {
++			return true;
++		}
++		if (!told) {
++			boot_log("rebirth: there are no assets: waiting for assets.zip in LocalState");
++			show_notice("faltan.png");
++			told = true;
++		}
++		for (int i = 0; i < 20; i++) {
++			uwp::process_events();
++			uwp::Event event;
++			while (uwp::poll_event(event)) {
++				if (event.type == uwp::EventType::CLOSE) {
++					return false;
++				}
++			}
++			Sleep(50);
++		}
++	}
++}
++
++// What the console's own shader compiler makes of a shader can only be learned on the console. Two helps for that:
++//  - the text of every shader it refuses is kept in <LocalState>\\sombreadores-rechazados, once;
++//  - every *.gdshader found in <LocalState>\\sombreadores-a-probar is drawn, before the game starts, in each of the
++//    ways Godot draws a 2D thing, and the log is told which of them were refused. Without that folder nothing is done.
++std::atomic<uint32_t> uwp_shaders_refused = { 0 };
++
++void uwp_keep_refused_shader(const String &p_code, const String &p_drawn_as) {
++	uwp_shaders_refused++;
++	const String name = p_code.md5_text().left(12);
++	print_line(vformat("rebirth: the console refused shader %s, drawn as %s", name, p_drawn_as));
++	const String folder = String::utf16((const char16_t *)rebirth_data.c_str()).replace_char('\\', '/') + "/sombreadores-rechazados";
++	const String path = folder + "/" + name + ".gdshader";
++	if (FileAccess::exists(path)) {
++		return;
++	}
++	DirAccess::make_dir_absolute(folder);
++	Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
++	if (file.is_valid()) {
++		file->store_string(p_code);
++	}
++}
++
++static void try_shaders() {
++	const String folder = String::utf16((const char16_t *)rebirth_data.c_str()).replace_char('\\', '/') + "/sombreadores-a-probar";
++	if (!DirAccess::dir_exists_absolute(folder)) {
++		return;
++	}
++	PackedStringArray names = DirAccess::get_files_at(folder);
++	names.sort();
++	boot_log(("rebirth: trying " + std::to_string((int)names.size()) + " shaders").c_str());
++
++	RenderingServer *rs = RenderingServer::get_singleton();
++	const RID viewport = rs->viewport_create();
++	rs->viewport_set_size(viewport, 64, 64);
++	rs->viewport_set_active(viewport, true);
++	rs->viewport_set_update_mode(viewport, RSE::VIEWPORT_UPDATE_ALWAYS);
++	const RID canvas = rs->canvas_create();
++	rs->viewport_attach_canvas(viewport, canvas);
++	Ref<Image> white = Image::create_empty(16, 16, false, Image::FORMAT_RGBA8);
++	white->fill(Color(1, 1, 1));
++	const RID picture = rs->texture_2d_create(white);
++	const Vector<Point2> corners = { Point2(0, 0), Point2(8, 0), Point2(8, 8), Point2(0, 8) };
++	const Vector<Point2> three = { Point2(0, 0), Point2(8, 0), Point2(8, 8) };
++	const Vector<Color> white_three = { Color(1, 1, 1), Color(1, 1, 1), Color(1, 1, 1) };
++	const Vector<Color> white_four = { Color(1, 1, 1), Color(1, 1, 1), Color(1, 1, 1), Color(1, 1, 1) };
++	const char *ways[] = { "rectangle", "nine-patch", "primitive", "polygon" };
++
++	for (const String &name : names) {
++		if (!name.ends_with(".gdshader")) {
++			continue;
++		}
++		// As resources, since it's they that go through the text's own #ifdef and #define.
++		Ref<Shader> shader;
++		shader.instantiate();
++		shader->set_code(FileAccess::get_file_as_string(folder + "/" + name));
++		Ref<ShaderMaterial> material;
++		material.instantiate();
++		material->set_shader(shader);
++		String line = "rebirth: tried " + name + ":";
++		for (int way = 0; way < 4; way++) {
++			const RID item = rs->canvas_item_create();
++			rs->canvas_item_set_parent(item, canvas);
++			rs->canvas_item_set_material(item, material->get_rid());
++			switch (way) {
++				case 0:
++					rs->canvas_item_add_texture_rect(item, Rect2(0, 0, 8, 8), picture);
++					break;
++				case 1:
++					rs->canvas_item_add_nine_patch(item, Rect2(0, 0, 8, 8), Rect2(0, 0, 16, 16), picture, Vector2(2, 2), Vector2(2, 2));
++					break;
++				case 2:
++					rs->canvas_item_add_primitive(item, three, white_three, three, picture);
++					break;
++				default:
++					rs->canvas_item_add_polygon(item, corners, white_four, corners, picture);
++					break;
++			}
++			const uint32_t before = uwp_shaders_refused;
++			const ULONGLONG began = GetTickCount64();
++			uwp::process_events();
++			rs->draw(true, 0.0);
++			line += vformat(" %s %s (%d ms)", ways[way], uwp_shaders_refused == before ? "ok" : "REFUSED", (int)(GetTickCount64() - began));
++			rs->free_rid(item);
++		}
++		print_line(line);
++	}
++	rs->free_rid(picture);
++	rs->free_rid(canvas);
++	rs->free_rid(viewport);
++	boot_log("rebirth: every shader tried");
++}
++
++// Copies a small file of the package's into LocalState, unless there is one already. Answers whether it did.
++static bool put_first_file(const wchar_t *p_name) {
++	const std::wstring to = std::wstring(uwp::get_local_dir()) + p_name;
++	if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) {
++		return false;
++	}
++	HANDLE from = CreateFileW((std::wstring(uwp::get_install_dir()) + p_name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (from == INVALID_HANDLE_VALUE) {
++		return false;
++	}
++	std::string text;
++	char buffer[4096];
++	DWORD read = 0;
++	while (ReadFile(from, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
++		text.append(buffer, read);
++	}
++	CloseHandle(from);
++	HANDLE file = CreateFileW(to.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (file == INVALID_HANDLE_VALUE) {
++		return false;
++	}
++	DWORD written = 0;
++	const bool whole = WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr) && written == text.size();
++	CloseHandle(file);
++	return whole;
++}
++
++extern bool uwp_test_pad; // display_server_uwp.cpp
++extern bool uwp_no_latency_object; // rendering_device_driver_d3d12.cpp
++extern int uwp_latency_wait_msec;
++
++static void set_up_rebirth(std::vector<std::string> &r_args, const std::vector<std::string> &p_options) {
++	rebirth_data = uwp::get_local_dir();
++	while (!rebirth_data.empty() && rebirth_data.back() == L'\\') {
++		rebirth_data.pop_back();
++	}
++	SetEnvironmentVariableW(L"RECOMPLAUNCHER", L"1");
++	SetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", rebirth_data.c_str());
++	boot_log(("rebirth: the player's files are in " + wide_to_utf8(rebirth_data.c_str())).c_str());
++	ULARGE_INTEGER free_bytes = {}, all_bytes = {};
++	if (GetDiskFreeSpaceExW(rebirth_data.c_str(), &free_bytes, &all_bytes, nullptr)) {
++		boot_log(("rebirth: " + std::to_string(free_bytes.QuadPart >> 20) + " MB free there, of " + std::to_string(all_bytes.QuadPart >> 20)).c_str());
++	}
++	if (put_first_file(L"options.json")) {
++		boot_log("rebirth: first start, the package's options.json put in LocalState");
++	}
++	// LocalState's assets, that prepare_assets() puts there, or the package's where it brings them and there are no others.
++	const std::wstring own = rebirth_data + L"\\assets";
++	const std::wstring packaged = std::wstring(uwp::get_install_dir()) + L"assets";
++	const std::string assets = wide_to_utf8((folder_exists(own) || !folder_exists(packaged) ? own : packaged).c_str());
++	boot_log(("rebirth: the assets are to be in " + assets).c_str());
++	r_args.push_back("--assets=" + assets);
++	for (const std::string &one : p_options) {
++		if (one == "mando-de-prueba") {
++			uwp_test_pad = true;
++			boot_log("rebirth: the controller can be played from mando.txt");
++		}
++		if (one == "sin-espera") {
++			uwp_no_latency_object = true;
++			boot_log("rebirth: the images don't wait for one another, as options.txt says");
++		}
++		if (one.compare(0, 7, "espera=") == 0) {
++			uwp_latency_wait_msec = MAX(0, atoi(one.c_str() + 7));
++			boot_log(("rebirth: at most " + std::to_string(uwp_latency_wait_msec) + " ms for the console to show an image, as options.txt says").c_str());
++		}
++		if (one.compare(0, 2, "--") == 0) {
++			boot_log(("rebirth: argument from options.txt: " + one).c_str());
++			r_args.push_back(one);
++		}
++	}
++}
++
+ // Finished pipelines are kept between runs in <LocalState>\\pipelines. What to do with them is one of the
+ // options: "keep", "nokeep", "keep=write1"...
+ static void set_up_pipeline_store(const std::vector<std::string> &p_options) {
+@@ -453,9 +914,62 @@ static void set_up_pipeline_store(const std::vector<std::string> &p_options) {
+ }
+ 
+ #ifdef D3D12_ENABLED
++// Rebirth: the recipes of the shaders (see PipelineRecipes) are kept in <LocalState>\\recipes. The game makes all of its
++// shaders ready once, in its first start, and counts on the driver keeping them; here it's what writes the recipes. So
++// when there are none of this version's, the mark by which the game knows that it's done is taken away, and it does it again.
++// They also start over if two starts in a row didn't get to the end of them: that's what the marker is for.
++static bool cut_short = false; // The last run, by the console and not by the player or the game.
++
++static void set_up_recipes(const std::vector<std::string> &p_options) {
++	// The console ended the last run while it was out of sight (see _put_away()): neither the recipes nor the shader the game was drawing did it.
++	const std::wstring local = uwp::get_local_dir();
++	if (DeleteFileW((local + L"put_away.txt").c_str())) {
++		cut_short = true;
++		DeleteFileW((local + L"recipes\\making.txt").c_str());
++		DeleteFileW((local + L"Godot\\app_userdata\\Engine\\shader_cache\\drawing.txt").c_str());
++	}
++	std::string threads;
++	for (const std::string &one : p_options) {
++		if (one == "sin-recetas") {
++			boot_log("rebirth: no shader recipes, as options.txt says");
++			return;
++		}
++		if (one.compare(0, 8, "recetas=") == 0) {
++			threads = one.substr(8);
++		}
++	}
++	wchar_t full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1] = {};
++	UINT32 length = PACKAGE_FULL_NAME_MAX_LENGTH + 1;
++	if (GetCurrentPackageFullName(&length, full_name) != ERROR_SUCCESS) {
++		return;
++	}
++	const std::string version = wide_to_utf8(full_name);
++	const std::wstring directory = std::wstring(uwp::get_local_dir()) + L"recipes\\";
++	const std::wstring prepared = std::wstring(uwp::get_local_dir()) + L"Godot\\app_userdata\\Engine\\shader_cache\\prepared.txt";
++	const int unfinished = atoi(read_local_flag(L"recipes\\making.txt").c_str());
++	if (unfinished >= 2 || !PipelineRecipes::is_for(directory, version)) {
++		if (!PipelineRecipes::start_over(directory, version)) {
++			boot_log("rebirth: the shader recipes can't be written");
++			return;
++		}
++		DeleteFileW((directory + L"making.txt").c_str());
++		DeleteFileW(prepared.c_str());
++		boot_log(unfinished >= 2 ? "rebirth: two starts didn't get through the shader recipes: they start over" : "rebirth: no shader recipes of this version: the game makes its shaders ready again");
++	} else {
++		write_local_flag(L"recipes\\making.txt", unfinished ? "2" : "1");
++	}
++	SetEnvironmentVariableW(L"GODOT_D3D12_RECIPES", directory.c_str());
++	SetEnvironmentVariableW(L"GODOT_D3D12_RECIPES_VERSION", full_name);
++	SetEnvironmentVariableW(L"GODOT_D3D12_RECIPES_BEING_PLAYED", GetFileAttributesW(prepared.c_str()) != INVALID_FILE_ATTRIBUTES ? L"1" : nullptr);
++	SetEnvironmentVariableW(L"GODOT_D3D12_RECIPES_THREADS", threads.empty() ? nullptr : std::wstring(threads.begin(), threads.end()).c_str());
++}
++
+ // When the GPU has stopped for good the picture stands still forever, and the system doesn't notice. So the app is
+ // started again, or ended: then there's at least the system's own screen. Only once in a row, not to go round in circles.
+ static void gpu_stopped(const char *p_report) {
++	if (gpu_gone.exchange(true)) {
++		return;
++	}
+ 	const bool again = gpu_stopped_before;
+ 	HANDLE file = CreateFileW((std::wstring(uwp::get_local_dir()) + L"gpu_stopped.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+ 	if (file != INVALID_HANDLE_VALUE) {
+@@ -489,7 +1003,15 @@ static void set_up_gpu_watch(const std::vector<std::string> &p_options) {
+ 		ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+ 		CloseHandle(file);
+ 		boot_log((std::string("GPU stopped in the last run, ") + buffer).c_str());
++		cut_short = true;
++		// Rebirth: the game would take it for a shader that crashes the driver, and ask before making them ready again.
++		DeleteFileW((std::wstring(uwp::get_local_dir()) + L"Godot\\app_userdata\\Engine\\shader_cache\\drawing.txt").c_str());
+ 		MoveFileExW(path.c_str(), path_before.c_str(), MOVEFILE_REPLACE_EXISTING);
++		// Rebirth: it happens to who starts while the console is still busy ending another one, and twice in a row ends the game.
++		Sleep(4000);
++		boot_log("rebirth: four seconds let go by before the GPU is used");
++	} else {
++		DeleteFileW(path_before.c_str()); // Rebirth: the last run ended some other way, so there aren't two in a row.
+ 	}
+ 	gpu_stopped_before = GetFileAttributesW(path_before.c_str()) != INVALID_FILE_ATTRIBUTES;
+ 
+@@ -497,12 +1019,12 @@ static void set_up_gpu_watch(const std::vector<std::string> &p_options) {
+ 	for (const std::string &one : p_options) {
+ 		if (one == "norescue") {
+ 			rescue = false;
+-		} else if (one == "stall=signal" || one == "stall=stop") {
++		} else if (one == "stall=signal" || one == "stall=stop" || one == "stall=lost") {
+ 			// To see that it works: the driver leaves out a signal, or has the GPU wait forever.
+ 			if (gpu_stopped_before) {
+ 				boot_log("option: no stall right after one");
+ 			} else {
+-				SetEnvironmentVariableW(L"GODOT_D3D12_STALL", one == "stall=stop" ? L"stop" : L"signal");
++				SetEnvironmentVariableW(L"GODOT_D3D12_STALL", one == "stall=stop" ? L"stop" : one == "stall=lost" ? L"lost" : L"signal");
+ 				boot_log("option: the GPU is made to stall");
+ 			}
+ 		}
+@@ -535,7 +1057,8 @@ static int godot_uwp_main() {
+ 	// Forward+, unless <LocalState>\\renderer.txt says "mobile" or the last start with
+ 	// Forward+ never drew its first frames (its marker file is still there).
+ 	const std::string asked_renderer = read_local_flag(L"renderer.txt");
+-	forward_plus = asked_renderer != "mobile";
++	// Rebirth: its flat pictures come out the same with both, and Mobile makes fewer things ready and takes less memory.
++	forward_plus = asked_renderer == "forward_plus";
+ 	if (forward_plus && asked_renderer != "forward_plus" && read_local_flag(L"forward_plus_trial.txt") == forward_plus_started()) {
+ 		boot_log("renderer: the last start with Forward+ did not get going, using Mobile");
+ 		forward_plus = false;
+@@ -563,8 +1086,10 @@ static int godot_uwp_main() {
+ 		boot_log("GPU breadcrumbs requested");
+ 	}
+ 	const std::vector<std::string> options = read_options();
++	set_up_rebirth(args_storage, options);
+ 	set_up_pipeline_store(options);
+ #ifdef D3D12_ENABLED
++	set_up_recipes(options);
+ 	set_up_gpu_watch(options);
+ #endif
+ 	for (const std::string &one : options) {
+@@ -600,6 +1125,14 @@ static int godot_uwp_main() {
+ 	// The boot splash has been drawn by now: let the system splash go (same picture, no black gap).
+ 	uwp::activate_window();
+ 
++	try_shaders();
++	UwpResume::set_up(cut_short, std::find(options.begin(), options.end(), "sin-reanudar") != options.end());
++	if (!prepare_assets()) {
++		boot_log("rebirth: closed while there were no assets");
++		Main::cleanup(true);
++		return EXIT_SUCCESS;
++	}
++
+ 	if (Main::start() == EXIT_SUCCESS) {
+ 		boot_log("Main::start ok, running");
+ 		// Verbose output (every resource load, written to the boot log) is for start-up diagnostics
+diff --git a/platform/windows/os_windows.cpp b/platform/windows/os_windows.cpp
+index 6093ea77a0..08b144778a 100644
+--- a/platform/windows/os_windows.cpp
++++ b/platform/windows/os_windows.cpp
+@@ -2595,9 +2595,12 @@ bool OS_Windows::_check_internal_feature_support(const String &p_feature) {
+ 	if (p_feature == "system_fonts") {
+ 		return dwrite_init;
+ 	}
++#ifndef UWP_ENABLED
++	// Rebirth: on the console the window and the renderer are the console's own, as on a handheld.
+ 	if (p_feature == "pc") {
+ 		return true;
+ 	}
++#endif
+ #ifdef UWP_ENABLED
+ 	// Lets game scripts tell the console apart from desktop Windows: OS.has_feature("xbox").
+ 	if (p_feature == "uwp" || p_feature == "xbox") {
+diff --git a/platform/windows/uwp_bridge.cpp b/platform/windows/uwp_bridge.cpp
+index 72a0c93cf3..6bfe984603 100644
+--- a/platform/windows/uwp_bridge.cpp
++++ b/platform/windows/uwp_bridge.cpp
+@@ -104,6 +104,30 @@ void _diag(const std::string &p_message) {
+ 	CloseHandle(file);
+ }
+ 
++std::string g_activated = "not activated yet"; // Before LocalState is known, so it's written down later.
++
++std::string _clock() {
++	SYSTEMTIME now;
++	GetLocalTime(&now);
++	char text[16];
++	snprintf(text, sizeof(text), "%02d:%02d:%02d", now.wHour, now.wMinute, now.wSecond);
++	return text;
++}
++
++// Once out of sight the console may end the game without another word. The next start has to know that nothing went wrong (see set_up_recipes()).
++void _put_away(bool p_away) {
++	_diag((p_away ? "suspending, " : "resuming, ") + _clock());
++	const std::wstring path = g_local_dir + L"put_away.txt";
++	if (!p_away) {
++		DeleteFileW(path.c_str());
++		return;
++	}
++	HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (file != INVALID_HANDLE_VALUE) {
++		CloseHandle(file);
++	}
++}
++
+ LONG CALLBACK _vectored_handler(PEXCEPTION_POINTERS p_info) {
+ 	static int logged = 0;
+ 	const DWORD code = p_info->ExceptionRecord->ExceptionCode;
+@@ -206,7 +230,10 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+ 
+ 	void Initialize(CoreApplicationView const &p_view) {
+ 		_diag("App::Initialize");
++		CoreApplication::Suspending([](auto const &, auto const &) { _put_away(true); });
++		CoreApplication::Resuming([](auto const &, auto const &) { _put_away(false); });
+ 		p_view.Activated([](CoreApplicationView const &, auto const &) {
++			g_activated = "activated, " + _clock();
+ 			// The first activation waits for the engine's boot splash (activate_window()); later
+ 			// ones (protocol launches while running) bring the window back right away.
+ 			if (g_window_activated) {
+@@ -266,6 +293,23 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+ 			e.a = (int32_t)a.KeyCode();
+ 			_push(e);
+ 		});
++		// Rebirth: closed with B, the console's keyboard sends no key.
++		try {
++			static InputPane pane = InputPane::GetForCurrentView();
++			pane.Showing([](InputPane const &, InputPaneVisibilityEventArgs const &) {
++				uwp::Event e;
++				e.type = uwp::EventType::KEYBOARD;
++				e.a = 1;
++				_push(e);
++			});
++			pane.Hiding([](InputPane const &, InputPaneVisibilityEventArgs const &) {
++				uwp::Event e;
++				e.type = uwp::EventType::KEYBOARD;
++				_push(e);
++			});
++		} catch (hresult_error const &e) {
++			_diag("no keyboard: " + winrt::to_string(e.message()));
++		}
+ 		// Focus follows visibility, not activation: on Xbox the shell deactivates the window for
+ 		// overlays and screen dimming and does not always re-activate it, which left the engine
+ 		// ignoring the gamepad. Activation only ever brings focus back.
+@@ -322,6 +366,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+ 			_diag("memory limit " + std::to_string(Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20) + " MB");
+ 		} catch (...) {
+ 		}
++		_diag(g_activated);
+ 		_diag("App::Run calling main");
+ 		g_exit_code = g_main();
+ 		_diag("App::Run main returned");
+@@ -453,7 +498,13 @@ void pick_file() {
+ 			if (status == AsyncStatus::Completed) {
+ 				Windows::Storage::StorageFile file = op.GetResults();
+ 				if (file) {
+-					Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList().Add(file);
++					// Rebirth: the game reads it with plain file calls, which here only reach the app's own folder. It's given a copy.
++					try {
++						auto folder = Windows::Storage::ApplicationData::Current().LocalFolder().CreateFolderAsync(L"picked", Windows::Storage::CreationCollisionOption::ReplaceExisting).get();
++						file = file.CopyAsync(folder).get();
++					} catch (hresult_error const &e) {
++						_diag("pick_file, not copied: " + winrt::to_string(e.message()));
++					}
+ 					path = file.Path().c_str();
+ 				}
+ 			}
+@@ -516,6 +567,16 @@ const char *restart(uint32_t p_wait_msec) {
+ 	}
+ }
+ 
++void show_keyboard(bool p_show) {
++	try {
++		InputPane pane = InputPane::GetForCurrentView();
++		const bool done = p_show ? pane.TryShow() : pane.TryHide();
++		_diag(std::string("keyboard ") + (p_show ? "shown: " : "hidden: ") + (done ? "yes" : "no"));
++	} catch (hresult_error const &e) {
++		_diag("keyboard failed: " + winrt::to_string(e.message()));
++	}
++}
++
+ bool launch_uri(const wchar_t *p_uri) {
+ 	try {
+ 		Windows::Foundation::Uri uri{ hstring(p_uri) };
+diff --git a/platform/windows/uwp_bridge.h b/platform/windows/uwp_bridge.h
+index d9fbc7f5ac..2d61545ef3 100644
+--- a/platform/windows/uwp_bridge.h
++++ b/platform/windows/uwp_bridge.h
+@@ -48,6 +48,7 @@ enum class EventType : int32_t {
+ 	KEY_DOWN, // a = virtual key, b = scan code, c = repeat (1/0).
+ 	KEY_UP, // a = virtual key, b = scan code.
+ 	CHARACTER, // a = UTF-16 code unit.
++	KEYBOARD, // Rebirth: the console's own keyboard comes (a = 1) or goes (a = 0).
+ 	FOCUS, // a = 1 gained, 0 lost.
+ 	SIZE, // a/b = new size in pixels.
+ 	CLOSE,
+@@ -110,6 +111,9 @@ void pick_file();
+ // Path of the last PICKED event, UTF-16 (empty when cancelled).
+ const wchar_t *picked_path();
+ 
++// Rebirth: the console's own keyboard, over the game. What is typed on it arrives as from a real one: KEY_DOWN and CHARACTER.
++void show_keyboard(bool p_show);
++
+ // Opens a URI (e.g. an emulator protocol link such as "xbsx2:?cmd=..."). Returns false if it
+ // could not be started.
+ bool launch_uri(const wchar_t *p_uri);
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+index 44a97f3594..8a2fc45c66 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ -328,6 +328,10 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
+ 	}
+ }
+ 
++#ifdef UWP_ENABLED
++void uwp_keep_refused_shader(const String &p_code, const String &p_drawn_as); // godot_uwp.cpp
++#endif
++
+ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pipeline_key) {
+ #if PRINT_PIPELINE_COMPILATION_KEYS
+ 	print_line(
+@@ -503,6 +507,11 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
+ 	ERR_FAIL_COND(shader_rid.is_null());
+ 
+ 	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
++#ifdef UWP_ENABLED
++	if (pipeline.is_null()) {
++		uwp_keep_refused_shader(code, vformat("3D, version %d", (int)p_pipeline_key.version));
++	}
++#endif
+ 	ERR_FAIL_COND(pipeline.is_null());
+ 
+ 	pipeline_hash_map.add_compiled_pipeline(p_pipeline_key.hash(), pipeline);
+diff --git a/servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp b/servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp
+index fad67ae1a3..102ee8fe2a 100644
+--- a/servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp
++++ b/servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp
+@@ -1487,6 +1487,10 @@ void RendererCanvasRenderRD::CanvasShaderData::_clear_vertex_input_mask_cache()
+ 	}
+ }
+ 
++#ifdef UWP_ENABLED
++void uwp_keep_refused_shader(const String &p_code, const String &p_drawn_as); // godot_uwp.cpp
++#endif
++
+ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pipeline_key) {
+ #if PRINT_PIPELINE_COMPILATION_KEYS
+ 	print_line(
+@@ -1534,6 +1538,11 @@ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pi
+ 	ERR_FAIL_COND(shader_rid.is_null());
+ 
+ 	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, p_pipeline_key.render_primitive, RD::PipelineRasterizationState(), multisample_state, RD::PipelineDepthStencilState(), blend_state, dynamic_state_flags, 0, specialization_constants);
++#ifdef UWP_ENABLED
++	if (pipeline.is_null()) {
++		uwp_keep_refused_shader(code, vformat("2D, variant %d, lit %d", (int)p_pipeline_key.variant, (int)p_pipeline_key.shader_specialization.use_lighting));
++	}
++#endif
+ 	ERR_FAIL_COND(pipeline.is_null());
+ 
+ 	pipeline_hash_map.add_compiled_pipeline(p_pipeline_key.hash(), pipeline);
+@@ -3063,6 +3072,11 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
+ 
+ 			pipeline_key.vertex_format_id = shader.quad_vertex_format_id;
+ 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
++#ifdef UWP_ENABLED
++			if (pipeline.is_null()) {
++				return; // Rebirth: refused by the console's compiler: only what it draws is missing.
++			}
++#endif
+ 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
+ 			if (p_batch->has_blend) {
+ 				RD::get_singleton()->draw_list_set_blend_constants(p_draw_list, p_batch->modulate);
+@@ -3093,6 +3107,11 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
+ 
+ 			pipeline_key.vertex_format_id = pb->vertex_format_id;
+ 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
++#ifdef UWP_ENABLED
++			if (pipeline.is_null()) {
++				return; // Rebirth: refused by the console's compiler: only what it draws is missing.
++			}
++#endif
+ 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
+ 
+ 			RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
+@@ -3117,6 +3136,11 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
+ 			PushConstant push_constant = p_batch->push_constant();
+ 			pipeline_key.vertex_format_id = shader.primitive_vertex_format_id;
+ 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
++#ifdef UWP_ENABLED
++			if (pipeline.is_null()) {
++				return; // Rebirth: refused by the console's compiler: only what it draws is missing.
++			}
++#endif
+ 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
+ 
+ 			RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
+@@ -3200,6 +3224,11 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
+ 				pipeline_key.vertex_format_id = RD::INVALID_FORMAT_ID;
+ 
+ 				pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant, mesh_instance, surface, j, &vertex_array);
++#ifdef UWP_ENABLED
++				if (pipeline.is_null()) {
++					continue; // Rebirth: refused by the console's compiler: only what it draws is missing.
++				}
++#endif
+ 				RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
+ 
+ 				RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
+diff --git a/servers/rendering/renderer_rd/shaders/canvas.glsl b/servers/rendering/renderer_rd/shaders/canvas.glsl
+index 20453071f8..1097d5487e 100644
+--- a/servers/rendering/renderer_rd/shaders/canvas.glsl
++++ b/servers/rendering/renderer_rd/shaders/canvas.glsl
+@@ -313,7 +313,14 @@ void main() {
+ layout(location = 0) in vec4 uv_vertex_interp;
+ layout(location = 1) in vec4 color_interp;
+ 
+-#define read_draw_data_color_texture_pixel_size params.color_texture_pixel_size
++// Rebirth: the Xbox's own shader compiler crashes when the first read of the draw's constants is within a branch and a
++// later one is not, as was so of any shader asking for TEXTURE_PIXEL_SIZE. main() reads them all before anything else.
++vec2 read_first_pixel_size;
++vec2 read_first_msdf;
++uint read_first_batch_flags;
++uint read_first_specular_shininess;
++
++#define read_draw_data_color_texture_pixel_size read_first_pixel_size
+ 
+ #ifdef USE_ATTRIBUTES
+ 
+@@ -567,6 +574,11 @@ float msdf_median(float r, float g, float b) {
+ }
+ 
+ void main() {
++	read_first_pixel_size = params.color_texture_pixel_size;
++	read_first_msdf = params.msdf;
++	read_first_batch_flags = params.batch_flags;
++	read_first_specular_shininess = params.specular_shininess;
++
+ 	vec4 color = color_interp;
+ 	vec2 uv = uv_vertex_interp.xy;
+ 	vec2 vertex = uv_vertex_interp.zw;
+@@ -606,8 +618,8 @@ void main() {
+ #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
+ 	// only used by TYPE_RECT
+ 	if (sc_use_msdf()) {
+-		float px_range = params.msdf.x;
+-		float outline_thickness = params.msdf.y;
++		float px_range = read_first_msdf.x;
++		float outline_thickness = read_first_msdf.y;
+ 
+ 		vec4 msdf_sample = texture(sampler2D(color_texture, texture_sampler), uv);
+ 		vec2 msdf_size = vec2(textureSize(sampler2D(color_texture, texture_sampler), 0));
+@@ -649,7 +661,7 @@ void main() {
+ 	bool normal_used = false;
+ #endif
+ 
+-	if (normal_used || (using_light && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
++	if (normal_used || (using_light && bool(read_first_batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+ 		normal.xy = texture(sampler2D(normal_texture, texture_sampler), uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+ 
+ #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
+@@ -673,9 +685,9 @@ void main() {
+ 	bool specular_shininess_used = false;
+ #endif
+ 
+-	if (specular_shininess_used || (using_light && normal_used && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED))) {
++	if (specular_shininess_used || (using_light && normal_used && bool(read_first_batch_flags & BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED))) {
+ 		specular_shininess = texture(sampler2D(specular_texture, texture_sampler), uv);
+-		specular_shininess *= unpackUnorm4x8(params.specular_shininess);
++		specular_shininess *= unpackUnorm4x8(read_first_specular_shininess);
+ 		specular_shininess_used = true;
+ 	} else {
+ 		specular_shininess = vec4(1.0);

@@ -209,7 +209,7 @@ another one.
 
 | What was checked | Series S | Series X |
 |---|---|---|
-| Played with a controller by a person: the introduction, Ceres and its escape, Crateria, saving, going out to Home and coming back, screenshots | Yes | **No** |
+| Played with a controller by a person | The introduction, Ceres and its escape, Crateria, saving, going out to Home and coming back, screenshots | One minute: opening a save brought from the Series S, the room next to the ship, in Crateria, and the pause |
 | With a simulated controller: menus, introduction, playing in Ceres and the map | Yes | Yes |
 | Every page of **CONFIG**, in the pause | Yes | Yes |
 | Entering 27 rooms of every area, with their bosses, from saves made for it | Yes | Yes |

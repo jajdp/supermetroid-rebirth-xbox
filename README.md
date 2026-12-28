@@ -17,11 +17,11 @@ back you are in the room you left.
 
 - **Series S** — played with a controller on 2026-12-27, and it runs well: the introduction, all of Ceres with its escape, the landing on
   Crateria, saving in the ship, going out to Home and coming back nine minutes later, and taking screenshots with the Xbox button.
-- **Series X** — **only driven from a computer**, with a simulated controller. Nobody has played it there holding one, nor listened to
-  it.
+- **Series X** — played with a controller that same day, and it runs very well, but only for a minute: opening a save brought from the
+  Series S, going from the ship into the next room, and the pause.
 
-That same way, on both, it has been taken through its menus and through 27 rooms of every area, with their bosses. **Nobody has
-finished it on a console.** If you get far, [say so here](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
+With a simulated controller, driven from a computer, it has been taken on both through its menus and through 27 rooms of every area,
+with their bosses. **Nobody has finished it on a console.** If you get far, [say so here](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
 
 ## What is here
 

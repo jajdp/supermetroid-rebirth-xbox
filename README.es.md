@@ -18,11 +18,11 @@ vuelves, estás en la sala donde lo dejaste.
 
 - **Series S** — jugado con mando el 2026-12-27, y va bien: la introducción, Ceres entera con su huida, la llegada a Crateria, guardar en
   la nave, salir a la pantalla de inicio y volver nueve minutos después, y hacer capturas con el botón Xbox.
-- **Series X** — **solo manejado desde un ordenador**, con un mando simulado. Nadie lo ha jugado ahí con uno en las manos, ni lo ha
-  oído.
+- **Series X** — jugado con mando ese mismo día, y va muy bien, pero solo un minuto: abrir una partida traída de la Series S, pasar de la
+  nave a la sala siguiente, y la pausa.
 
-De esa misma forma, en las dos, se le ha hecho pasar por sus menús y por 27 salas de todas las zonas, con sus jefes. **Nadie se lo ha
-acabado en una consola.** Si llegas lejos, [dilo aquí](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
+Con un mando simulado, manejado desde un ordenador, en las dos se le ha hecho pasar por sus menús y por 27 salas de todas las zonas, con
+sus jefes. **Nadie se lo ha acabado en una consola.** Si llegas lejos, [dilo aquí](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
 
 ## Qué hay aquí
 

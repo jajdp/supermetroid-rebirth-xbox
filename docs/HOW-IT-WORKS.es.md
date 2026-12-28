@@ -207,7 +207,7 @@ el mismo sitio. Solo cambian las direcciones de los datos, porque la carpeta don
 
 | Qué se comprobó | Series S | Series X |
 |---|---|---|
-| Jugado con mando por una persona: la introducción, Ceres y su huida, Crateria, guardar, salir a la pantalla de inicio y volver, capturas | Sí | **No** |
+| Jugado con mando por una persona | La introducción, Ceres y su huida, Crateria, guardar, salir a la pantalla de inicio y volver, capturas | Un minuto: abrir una partida traída de la Series S, la sala de al lado de la nave, en Crateria, y la pausa |
 | Con un mando simulado: menús, introducción, jugar en Ceres y el mapa | Sí | Sí |
 | Todas las páginas de **CONFIG**, en la pausa | Sí | Sí |
 | Entrar en 27 salas de todas las zonas, con sus jefes, desde partidas hechas para eso | Sí | Sí |

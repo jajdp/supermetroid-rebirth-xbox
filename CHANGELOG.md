@@ -2,6 +2,16 @@
 
 All notable changes to this recipe. Dates are `YYYY-MM-DD`.
 
+## 1.0.1 — 2026-12-27
+
+Nothing changes in the recipe: only the documentation does. Coming from 1.0.0, there is nothing to do.
+
+### Changed
+
+- **It has been played with a controller on a Series X too**, and it runs very well. It was only a minute: opening a save, going into the
+  next room, and the pause. The README used to say that it had only been driven there from a computer.
+- What is still to be tried is in [issue 2](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/2).
+
 ## 1.0.0 — 2026-12-27
 
 First release, for Super Metroid: Rebirth 2.1.8.

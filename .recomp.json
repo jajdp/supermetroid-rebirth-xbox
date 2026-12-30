@@ -1,0 +1,53 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Super Metroid",
+  "wikidata": "Q1194825",
+  "system": "SNES",
+  "type": "port",
+  "original": {
+    "region": "Japan, USA",
+    "serial": "SNS-RI-USA",
+    "sha1": "da957f0d63d14cb441d215462904c4fa8519c613",
+    "crc32": "d63ed5f8",
+    "size": 3145728
+  },
+  "project": "Super Metroid: Rebirth for Xbox (UWP port)",
+  "status": "playable",
+  "targets": [
+    "Xbox Series"
+  ],
+  "toolchain": [
+    "Godot",
+    "C#"
+  ],
+  "approach": "The game is the one its author publishes for Windows, unchanged; what is built for the Xbox is its engine, Godot with C#.",
+  "maintainers": [
+    {
+      "name": "jajdp",
+      "link": "https://github.com/jajdp"
+    }
+  ],
+  "links": [
+    {
+      "label": "Original project",
+      "url": "https://github.com/MrJackSpade/SuperMetroidDecomp"
+    },
+    {
+      "label": "Godot for Xbox",
+      "url": "https://github.com/sjb9999/xbox-engine-test"
+    }
+  ],
+  "help": [
+    "Play it to the end and report how it went",
+    "Test a USB keyboard, installing a mod and importing a save",
+    "Find out why the console sometimes takes the GPU away right after launch"
+  ],
+  "tags": [
+    "xbox",
+    "uwp",
+    "dev-mode",
+    "action-adventure",
+    "60fps"
+  ],
+  "notes": "This is a port: Super Metroid: Rebirth is by MrJackSpade, who has written the game anew in C#; Godot's Xbox support is by sjb9999. This repository has what the Xbox needs, as a recipe to build it, with no executables. It is played with a controller on Series S and Series X, at 60 FPS, and even if the console closes it in the background, it goes on in the room where you left off. Nobody has finished it on a console yet."
+}

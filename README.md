@@ -57,9 +57,10 @@ These are the things that cost time. The recipe already deals with all of them:
 | 3 | Every time it is opened, it stops for up to 1.9 seconds at each new area | The console's driver keeps no compiled shader, and asking it for one loses the GPU. What is kept is what each one is made from, and three threads in the background make them again on every start |
 | 4 | The console's shader compiler crashes with some of them | It does when the first read of the draw's constants is inside an `if` and another one comes after it, outside. The engine now reads them all before anything else |
 | 5 | The package does not fit, or its assets take minutes to upload | They are 15,571 small files. They go apart, in a single one, and the game unpacks it the first time in 4 seconds |
-| 6 | Going out to Home ends the game, which only saves at the stations | The room you are in is kept each time you enter one, and the game goes back to it. Your own save is never written |
+| 6 | Going out to Home can end the game, which only saves at the stations | The room you are in is kept each time you enter one, and the game goes back to it. Your own save is never written |
 | 7 | Now and then, just after opening it, the picture freezes | The console has taken the GPU away from it. A thread watches for that, and the game opens again by itself |
 | 8 | No key does anything, and a text field does not bring the console's keyboard | Godot's table of keys was not being filled in, and nobody was asking for that keyboard |
+| 9 | After coming back from Home everything is seen 17 ms later, and it adds up until the game is closed | If the console took long to say that it had shown a picture, the next one went ahead without waiting, and stayed in the queue for good. Now it is not drawn until the console says so |
 
 [HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) has the detail, and [how it was checked](docs/HOW-IT-WORKS.md#how-this-was-verified).
 

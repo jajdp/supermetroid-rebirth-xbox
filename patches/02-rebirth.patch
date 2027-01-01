@@ -29,10 +29,86 @@ index 587af89e7d..f97fe329cb 100644
  	if (value_ptr) {
  		return *value_ptr;
 diff --git a/drivers/d3d12/rendering_device_driver_d3d12.cpp b/drivers/d3d12/rendering_device_driver_d3d12.cpp
-index d19629b8d4..9e412e81c7 100644
+index d19629b8d4..b1c21109fc 100644
 --- a/drivers/d3d12/rendering_device_driver_d3d12.cpp
 +++ b/drivers/d3d12/rendering_device_driver_d3d12.cpp
-@@ -2532,7 +2532,12 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
+@@ -2520,6 +2520,75 @@ RDD::CommandQueueID RenderingDeviceDriverD3D12::command_queue_create(CommandQueu
+ 	return CommandQueueID(command_queue);
+ }
+ 
++#ifdef UWP_ENABLED
++bool uwp_no_latency_object = false; // Rebirth: "sin-espera" in options.txt.
++int uwp_latency_wait_msec = 100; // Rebirth: "espera=" in options.txt.
++
++namespace {
++// Rebirth: one image per notice. The console gives one each time it takes an image to show, and a first one to begin with. An image handed
++// over without its notice stays in the queue for good: the notice comes later and is one too many, so from then on everything is seen
++// one image later, until the game is closed. And the console is late now and then, above all on coming back from Home.
++class ImageTurn {
++	bool in_hand = false; // Its notice has come, and the image hasn't been handed over yet.
++	int tries = 0; // Waits without a notice, in a row. Time isn't counted: the console may stop the game half way through one.
++	int without_notice = 0; // Images handed over without one, in a row.
++	int late = 0; // Images handed over with more than one waiting, in a row.
++	int late_enough = 20; // How many of those before looking for a notice too many.
++	int lines = 0; // Written in the log.
++
++	void say(const String &p_line) {
++		if (lines < 60) {
++			lines++;
++			print_line("D3D12: " + p_line);
++		}
++	}
++
++public:
++	// False: there is no image to draw on this time.
++	bool wait(HANDLE p_notice) {
++		if (in_hand) {
++			return true;
++		}
++		if (WaitForSingleObjectEx(p_notice, uwp_latency_wait_msec, FALSE) != WAIT_OBJECT_0) {
++			tries++;
++			if (tries * uwp_latency_wait_msec < (without_notice < 3 ? 1000 : 5000)) {
++				return false;
++			}
++			without_notice++; // The notice may be lost: after a whole second, one is handed over all the same.
++			say("no notice in a whole second, and an image is handed over all the same");
++		} else {
++			if (tries > 0) {
++				say(vformat("the console took over %d ms to show an image", tries * uwp_latency_wait_msec));
++			}
++			without_notice = 0;
++			if (late >= late_enough) {
++				// The turn is in hand: a notice that comes now is one too many, and using it up without an image shortens the queue.
++				late = 0;
++				if (WaitForSingleObjectEx(p_notice, 50, FALSE) == WAIT_OBJECT_0) {
++					late_enough = 20;
++					say("there was an image too many in the queue, and there no longer is");
++				} else {
++					late_enough = MIN(late_enough * 4, 5000); // It isn't the queue: look less often.
++				}
++			}
++		}
++		tries = 0;
++		in_hand = true;
++		return true;
++	}
++
++	void handed_over(IDXGISwapChain3 *p_swap_chain) {
++		in_hand = false;
++		UINT last = 0;
++		DXGI_FRAME_STATISTICS shown = {};
++		if (SUCCEEDED(p_swap_chain->GetLastPresentCount(&last)) && SUCCEEDED(p_swap_chain->GetFrameStatistics(&shown)) && shown.PresentCount != 0) {
++			late = last - shown.PresentCount > 1 ? late + 1 : 0;
++		}
++	}
++} image_turn;
++} // namespace
++#endif
++
+ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
+ 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
+ #ifdef UWP_ENABLED
+@@ -2532,7 +2601,12 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
  	watch_signals.clear();
  	gpu_watch.lock();
  	const bool stall = stall_countdown > 0 && p_swap_chains.size() > 0 && --stall_countdown == 0;
@@ -46,7 +122,17 @@ index d19629b8d4..9e412e81c7 100644
  		command_queue->d3d_queue->Wait(stall_fence.Get(), 1);
  	}
  #endif
-@@ -2789,6 +2794,10 @@ void RenderingDeviceDriverD3D12::_swap_chain_release(SwapChain *p_swap_chain) {
+@@ -2606,6 +2680,9 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
+ 			any_present_failed = true;
+ 		} else {
+ 			PipelineStoreD3D12::presented();
++#ifdef UWP_ENABLED
++			image_turn.handed_over(swap_chain->d3d_swap_chain.Get());
++#endif
+ 		}
+ 	}
+ 
+@@ -2789,6 +2866,10 @@ void RenderingDeviceDriverD3D12::_swap_chain_release(SwapChain *p_swap_chain) {
  		p_swap_chain->render_pass = RenderPassID();
  	}
  
@@ -57,19 +143,7 @@ index d19629b8d4..9e412e81c7 100644
  	p_swap_chain->d3d_swap_chain.Reset();
  }
  
-@@ -2848,6 +2857,11 @@ RDD::SwapChainID RenderingDeviceDriverD3D12::swap_chain_create(RenderingContextD
- 	return SwapChainID(swap_chain);
- }
- 
-+#ifdef UWP_ENABLED
-+bool uwp_no_latency_object = false; // Rebirth: "sin-espera" in options.txt.
-+int uwp_latency_wait_msec = 100; // Rebirth: "espera=" in options.txt.
-+#endif
-+
- static HRESULT _create_swap_chain_for_surface(IDXGIFactory2 *p_factory, ID3D12CommandQueue *p_queue, RenderingContextDriverD3D12::Surface *p_surface, const DXGI_SWAP_CHAIN_DESC1 *p_desc, IDXGISwapChain1 **r_swap_chain) {
- 	if (p_surface->core_window != nullptr) {
- 		return p_factory->CreateSwapChainForCoreWindow(p_queue, p_surface->core_window, p_desc, nullptr, r_swap_chain);
-@@ -2893,6 +2907,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+@@ -2893,6 +2974,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
  			break;
  	}
  
@@ -82,39 +156,37 @@ index d19629b8d4..9e412e81c7 100644
  	RDD::DataFormat new_data_format;
  	RDD::ColorSpace new_color_space;
  	_determine_swap_chain_format(swap_chain, new_data_format, new_color_space);
-@@ -2960,6 +2980,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+@@ -2960,6 +3047,15 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
  		swap_chain_1.As(&swap_chain->d3d_swap_chain);
  		ERR_FAIL_NULL_V(swap_chain->d3d_swap_chain, ERR_CANT_CREATE);
  
++#ifdef UWP_ENABLED
 +		if (creation_flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
 +			swap_chain->d3d_swap_chain->SetMaximumFrameLatency(1);
 +			swap_chain->latency_object = swap_chain->d3d_swap_chain->GetFrameLatencyWaitableObject();
++			image_turn = ImageTurn();
 +			print_line(vformat("D3D12: %d images, each begun once the console has shown the one before", p_desired_framebuffer_count));
 +		}
++#endif
 +
  		if (surface->hwnd != nullptr) {
  			res = context_driver->dxgi_factory_get()->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
  			ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
-@@ -3071,6 +3097,18 @@ RDD::FramebufferID RenderingDeviceDriverD3D12::swap_chain_acquire_framebuffer(Co
+@@ -3071,6 +3167,13 @@ RDD::FramebufferID RenderingDeviceDriverD3D12::swap_chain_acquire_framebuffer(Co
  		return FramebufferID();
  	}
  
-+	// Rebirth: until the console has shown the image before, but not for ever: out of sight it shows none.
-+	if (swap_chain->latency_object != nullptr) {
-+		static int long_waits = 0;
-+		const uint64_t before = OS::get_singleton()->get_ticks_msec();
-+		const DWORD result = WaitForSingleObjectEx(swap_chain->latency_object, uwp_latency_wait_msec, FALSE);
-+		const uint64_t waited = OS::get_singleton()->get_ticks_msec() - before;
-+		if (waited >= 90 && long_waits < 60) {
-+			long_waits++;
-+			print_line(vformat("D3D12: the console took %s %d ms to show an image", result == WAIT_TIMEOUT ? "over" : "about", waited));
-+		}
++#ifdef UWP_ENABLED
++	// Rebirth: until the console has shown the image before. While it hasn't, this one isn't drawn.
++	if (swap_chain->latency_object != nullptr && !image_turn.wait(swap_chain->latency_object)) {
++		return FramebufferID();
 +	}
++#endif
 +
  	const uint32_t buffer_index = swap_chain->d3d_swap_chain->GetCurrentBackBufferIndex();
  	DEV_ASSERT(buffer_index < swap_chain->framebuffers.size());
  	return swap_chain->framebuffers[buffer_index];
-@@ -3478,6 +3516,7 @@ RDD::ShaderID RenderingDeviceDriverD3D12::shader_create_from_container(const Ref
+@@ -3478,6 +3581,7 @@ RDD::ShaderID RenderingDeviceDriverD3D12::shader_create_from_container(const Ref
  	shader_info_in.root_signature_desc = shader_info_in.root_signature_deserializer->GetRootSignatureDesc();
  	shader_info_in.root_signature_crc = shader_refl_d3d12.root_signature_crc;
  	shader_info_in.root_signature_hash = _root_signature_hash(shader_refl_d3d12.root_signature_bytes);
@@ -122,7 +194,7 @@ index d19629b8d4..9e412e81c7 100644
  
  	// Bookkeep.
  	ShaderInfo *shader_info_ptr = VersatileResource::allocate<ShaderInfo>(resources_allocator);
-@@ -4581,6 +4620,14 @@ struct CompilePriority {
+@@ -4581,6 +4685,14 @@ struct CompilePriority {
  };
  #endif
  
@@ -137,7 +209,7 @@ index d19629b8d4..9e412e81c7 100644
  static HRESULT _create_pipeline(ID3D12Device2 *p_device, const D3D12_PIPELINE_STATE_STREAM_DESC *p_desc, ID3D12PipelineState **r_pso) {
  #ifdef UWP_ENABLED
  	return _create_pipeline_guarded(p_device, p_desc, r_pso);
-@@ -4623,7 +4670,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
+@@ -4623,7 +4735,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
  		r_result = _create_pipeline(p_device, &p_desc, pso.GetAddressOf());
  	}
  	const uint64_t took = OS::get_singleton()->get_ticks_usec() - started;
@@ -152,7 +224,7 @@ index d19629b8d4..9e412e81c7 100644
  		print_line(vformat("D3D12: pipeline %s compiled in %d ms%s", String(name), took / 1000, pipeline_library ? ", now cached" : ""));
  	}
  	if (SUCCEEDED(r_result)) {
-@@ -4640,7 +4693,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
+@@ -4640,7 +4758,13 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_cached(
  // Otherwise compiles it. The lock is never held while compiling.
  ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(uint64_t p_key, uint64_t p_check, ID3D12RootSignature *p_root_signature, uint64_t p_root_signature_hash, ID3D12Device2 *p_device, const D3D12_PIPELINE_STATE_STREAM_DESC &p_desc, D3D12_CACHED_PIPELINE_STATE *p_cached, HRESULT &r_result, SharedPipeline *&r_shared) {
  	r_shared = nullptr;
@@ -166,7 +238,7 @@ index d19629b8d4..9e412e81c7 100644
  	SharedPipeline *shared = nullptr;
  	bool found = false;
  	{
-@@ -4651,6 +4710,8 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+@@ -4651,6 +4775,8 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
  			shared->key = p_key;
  			shared->check = p_check;
  			shared->root_signature = p_root_signature;
@@ -175,7 +247,7 @@ index d19629b8d4..9e412e81c7 100644
  			shared->users = 1;
  			shared_pipelines.insert(p_check, shared);
  		} else if ((*existing)->key == p_key) {
-@@ -4660,11 +4721,28 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+@@ -4660,11 +4786,28 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
  				idle_shared_pipelines--;
  			}
  			shared->users++;
@@ -204,7 +276,7 @@ index d19629b8d4..9e412e81c7 100644
  
  	if (!shared) {
  		// Only one of the two hashes is the same. As good as impossible, but the wrong pipeline would be worse than a slow one.
-@@ -4675,7 +4753,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+@@ -4675,7 +4818,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
  		ComPtr<ID3D12PipelineState> pso = shared->pso;
  		r_result = shared->result;
  		if (SUCCEEDED(r_result)) {
@@ -213,7 +285,7 @@ index d19629b8d4..9e412e81c7 100644
  				print_line(vformat("D3D12: pipeline %s shared, %d ms saved", String::num_uint64(p_key, 16).lpad(16, "0"), shared->compile_usec / 1000));
  			}
  			r_shared = shared;
-@@ -4690,6 +4768,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
+@@ -4690,6 +4833,7 @@ ComPtr<ID3D12PipelineState> RenderingDeviceDriverD3D12::_pipeline_create_shared(
  	const uint64_t took = OS::get_singleton()->get_ticks_usec() - started;
  	{
  		MutexLock lock(shared_pipelines_mutex);
@@ -221,7 +293,7 @@ index d19629b8d4..9e412e81c7 100644
  		shared->pso = pso;
  		shared->result = r_result;
  		shared->compile_usec = took;
-@@ -4741,6 +4820,290 @@ void RenderingDeviceDriverD3D12::_pipeline_release_shared(SharedPipeline *p_shar
+@@ -4741,6 +4885,290 @@ void RenderingDeviceDriverD3D12::_pipeline_release_shared(SharedPipeline *p_shar
  	}
  }
  
@@ -512,7 +584,7 @@ index d19629b8d4..9e412e81c7 100644
  /*******************/
  /**** RENDERING ****/
  /*******************/
-@@ -5913,6 +6276,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::render_pipeline_create(
+@@ -5913,6 +6341,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::render_pipeline_create(
  		const uint64_t name = key.hash;
  		key.value(shader_info_in->root_signature_hash);
  		pso = _pipeline_create_shared(name, key.check, shader_info_in->root_signature.Get(), shader_info_in->root_signature_hash, device_2.Get(), pssd, &pipeline_desc.CachedPSO, res, shared);
@@ -524,7 +596,7 @@ index d19629b8d4..9e412e81c7 100644
  	} else {
  		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = pipeline_desc.GraphicsDescV0();
  		res = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(pso.GetAddressOf()));
-@@ -6092,6 +6460,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::compute_pipeline_create(ShaderID p_s
+@@ -6092,6 +6525,11 @@ RDD::PipelineID RenderingDeviceDriverD3D12::compute_pipeline_create(ShaderID p_s
  		const uint64_t name = key.hash;
  		key.value(shader_info_in->root_signature_hash);
  		pso = _pipeline_create_shared(name, key.check, shader_info_in->root_signature.Get(), shader_info_in->root_signature_hash, device_2.Get(), pssd, &pipeline_desc.CachedPSO, res, shared);
@@ -536,7 +608,7 @@ index d19629b8d4..9e412e81c7 100644
  	} else {
  		D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
  		desc.pRootSignature = shader_info_in->root_signature.Get();
-@@ -6676,6 +7049,7 @@ RenderingDeviceDriverD3D12::RenderingDeviceDriverD3D12(RenderingContextDriverD3D
+@@ -6676,6 +7114,7 @@ RenderingDeviceDriverD3D12::RenderingDeviceDriverD3D12(RenderingContextDriverD3D
  RenderingDeviceDriverD3D12::~RenderingDeviceDriverD3D12() {
  	pipeline_store.close(); // It uses the device and the pipelines.
  #ifdef UWP_ENABLED
@@ -544,7 +616,7 @@ index d19629b8d4..9e412e81c7 100644
  	gpu_watch.close();
  #endif
  
-@@ -7171,6 +7545,9 @@ Error RenderingDeviceDriverD3D12::initialize(uint32_t p_device_index, uint32_t p
+@@ -7171,6 +7610,9 @@ Error RenderingDeviceDriverD3D12::initialize(uint32_t p_device_index, uint32_t p
  #endif
  
  	_open_pipeline_store();
@@ -554,7 +626,7 @@ index d19629b8d4..9e412e81c7 100644
  
  	return OK;
  }
-@@ -7197,6 +7574,21 @@ void RenderingDeviceDriverD3D12::_open_gpu_watch() {
+@@ -7197,6 +7639,21 @@ void RenderingDeviceDriverD3D12::_open_gpu_watch() {
  	if (!stall.is_empty() && SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(stall_fence.GetAddressOf())))) {
  		stall_countdown = 100;
  		stall_signal = stall == "signal";

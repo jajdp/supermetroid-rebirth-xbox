@@ -114,10 +114,33 @@ otra vez mientras estaba abierto, que es lo peor, perdió la gráfica 2 veces de
 
 No se sabe la causa.
 
+## Una imagen esperando, y ninguna más
+
+La consola toma una imagen cada vez que cambia la pantalla, y avisa cuando lo hace. El motor espera ese aviso antes de empezar la siguiente,
+para que nunca haya más de una esperando: desde que se lee el mando hasta que se ve en la pantalla pasan 33 milisegundos, dos cambios de la
+pantalla.
+
+**Hasta la 1.0.1, si el aviso tardaba más de 100 milisegundos, la imagen siguiente se entregaba sin él.** El aviso llegaba después, y
+sobraba: desde entonces esperaban dos imágenes en vez de una, y todo se veía 17 milisegundos más tarde, hasta que se cerraba el juego.
+Pasaba sobre todo al volver de la pantalla de inicio, y se iba sumando.
+
+**Ahora una imagen no se dibuja sin su aviso.** Si en un segundo entero no llega ninguno, se entrega una de todos modos, por si el aviso se
+ha perdido. Y si durante veinte imágenes seguidas sigue habiendo una de más, el motor gasta el aviso que sobra, y la cola vuelve a ser de
+una.
+
+Medido el 2027-01-01. Lo que añaden el mando y el televisor no está contado:
+
+| Desde que se lee el mando hasta que se ve | Series S | Series X |
+|---|---|---|
+| La 1.0.1, recién abierta | 33 ms; en 2 aperturas de 8, 39 y 45 | 33 ms |
+| La 1.0.1, después de salir a la pantalla de inicio y volver seis veces | 63 ms | De 43 a 49 ms |
+| La 1.0.2, recién abierta, y después de lo mismo | 33 ms | 33 ms |
+
 ## Volver a la sala donde lo dejaste
 
-El modo desarrollador termina el juego cuando sales a la pantalla de inicio, y el juego solo guarda en sus estaciones. Así que el motor hace
-que el propio juego guarde una partida más, sin tocar su código (`src/uwp_resume.cpp`):
+Salir a la pantalla de inicio no siempre termina el juego. Si vuelves a él por la guía —el botón **Xbox**, bajar hasta el juego y **A**—,
+sigue donde estaba. Pero si lo abres otra vez desde Dev Home, o abres otro juego entre medias, la consola lo termina, y el juego solo guarda
+en sus estaciones. Así que el motor hace que el propio juego guarde una partida más, sin tocar su código (`src/uwp_resume.cpp`):
 
 1. Cuando se entra en una sala por una puerta, en cuanto Samus está de pie en ella, el motor le pide al juego que guarde, como haría una
    estación. Tarda unos 17 milisegundos, y la imagen no lo nota.
@@ -184,7 +207,7 @@ Son palabras en un archivo de texto, `LocalState\options.txt`, separadas por esp
 | `sin-recetas` | No usa las recetas de los sombreadores |
 | `recetas=5` | Cuántos hilos las hacen. 3, si no se dice nada |
 | `sin-espera` | Empieza cada imagen sin esperar a la anterior |
-| `espera=50` | Cuánto la espera como mucho, en milisegundos. 100, si no se dice nada |
+| `espera=50` | Cuánto la espera antes de dejar una imagen sin dibujar, en milisegundos. 100, si no se dice nada |
 | `stall=stop` o `stall=lost` | Hace que la gráfica se pare, o se pierda, una vez, para ver que el juego se abre otra vez |
 | `mando-de-prueba` | Pulsa lo que diga `LocalState\mando.txt`, como en un mando: `menu:120 espera:800 derecha+b:2000 a` |
 | Cualquiera que empiece por `--` | Se le pasa al juego, como argumento |
@@ -195,15 +218,20 @@ Y `LocalState\renderer.txt`, con la palabra `forward_plus`, cambia el renderizad
 
 ## Cómo se verificó
 
-**La receta.** El 2026-12-27, se siguió la guía entera desde una carpeta vacía, copiando sus órdenes una a una, hasta empezar una
-partida en una Series S: bajar, compilar, los recursos, el paquete, la semilla, instalarlo, darle los recursos y actualizarlo. Lo que se
-hace en el portal se hizo con las mismas peticiones que manda su página, no desde un navegador.
+**La receta.** El 2026-12-27, con la 1.0.0, se siguió la guía entera desde una carpeta vacía, copiando sus órdenes una a una, hasta empezar
+una partida en una Series S: bajar, compilar, los recursos, el paquete, la semilla, instalarlo, darle los recursos y actualizarlo. Lo que se
+hace en el portal se hizo con las mismas peticiones que manda su página, no desde un navegador. El 2027-01-01, con la 1.0.2, se siguió otra
+vez desde una carpeta vacía, hasta el paquete firmado, y también desde una que tenía la 1.0.1.
 
-**El motor es el que se jugó.** `preparar.ps1` deja el código del motor, archivo por archivo, igual que el del paquete que se jugó en la
-Series S. Y el motor que salió de la guía tiene, función por función, el mismo código que el de ese paquete: 174 685 nombres, todos en
-el mismo sitio. Solo cambian las direcciones de los datos, porque la carpeta donde se compiló es otra.
+**El motor es el que se probó.** El que salió de la guía tiene, función por función, el mismo código que el que se midió en las dos consolas:
+175 152 nombres, todos en el mismo sitio, y ni un byte de código distinto.
 
-**En las consolas**, con ese paquete:
+**En las consolas, la 1.0.2.** En su motor solo cambia [cómo espera una imagen](#una-imagen-esperando-y-ninguna-más), y eso es lo que se ha
+vuelto a probar, en las dos: abrir el juego ocho veces, salir a la pantalla de inicio y volver seis, y un aviso perdido y una imagen de más,
+hechos a propósito. También actualizarlo sobre la versión anterior: las partidas y los ajustes, iguales byte a byte. Con un mando, todavía
+no la ha jugado nadie.
+
+**En las consolas, la 1.0.0:**
 
 | Qué se comprobó | Series S | Series X |
 |---|---|---|

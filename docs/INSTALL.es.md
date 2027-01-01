@@ -155,9 +155,10 @@ Son los botones del cartucho, cada uno en el sitio que tenía en el mando de la 
 - **En español:** en el título, **Y** → **TEXT** → **LANGUAGE**. Hay inglés, español, portugués de Brasil, francés, italiano y
   japonés.
 - **Otros botones:** en el título, **Y** → **CONTROLS**.
-- **Salir con el botón Xbox:** la consola cierra el juego, que es lo que hace el modo desarrollador. Al abrirlo otra vez sale un
-  aviso y, entre 8 y 16 segundos después, estás **en la sala donde lo dejaste, por donde entraste y con lo que llevabas al entrar**.
-  **B**, mientras está el aviso, te deja en el título. Lo que recojas en una sala cuenta al pasar a la siguiente, y en las dos huidas
+- **Salir con el botón Xbox:** el juego espera, y si vuelves a él por la guía —otra vez el botón **Xbox**, bajar hasta el juego y **A**—
+  sigue donde estaba. Si lo abres otra vez desde Dev Home, o abres otro juego entre medias, la consola lo cierra. Pero entonces sale un
+  aviso y, entre 8 y 16 segundos después, estás **en la sala donde lo dejaste, por donde entraste y con lo que llevabas al entrar**. **B**,
+  mientras está el aviso, te deja en el título. Lo que recojas en una sala cuenta al pasar a la siguiente, y en las dos huidas
   contrarreloj no se guarda nada.
 - **Tu partida** sigue siendo la que guardas en las estaciones, y nada de lo anterior la toca. Las del PC también valen: son los
   archivos de la carpeta `saves` del juego, y van en `LocalState\saves`, con el juego cerrado. Si esa carpeta no está todavía, el
@@ -168,7 +169,8 @@ Son los botones del cartucho, cada uno en el sitio que tenía en el mando de la 
 **Un paquete nuevo**, con otras imágenes o porque esta receta ha cambiado: `git -C supermetroid-rebirth-xbox pull`, y después otra
 vez los pasos 2 (solo su última línea), 3 y 6, subiendo la versión cada vez: la consola no admite un paquete distinto con el mismo
 número, ni uno más bajo. Cierra el juego e instálalo encima, como en el paso 7: las partidas, los ajustes y los recursos se quedan.
-El paso 4 solo hace falta otra vez si cambia la versión del juego.
+El paso 4 solo hace falta otra vez si cambia la versión del juego. La primera vez que se abre prepara otra vez sus sombreadores, que son
+unos 45 segundos.
 
 **Quitarlo de la consola**: en Dev Home, sobre el juego, el botón **Ver** y **Uninstall**. ⚠ Se lleva **tus partidas**: están en
 `LocalState\saves`, y el **File explorer** del portal deja bajarlas antes, archivo por archivo. Los ajustes son

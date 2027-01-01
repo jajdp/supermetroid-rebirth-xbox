@@ -22,7 +22,7 @@ yours, and never travels through here.
 | | Lines | What it is | License |
 |---|---|---|---|
 | `patches/01-xbox-support.patch` | 5,665 added and 145 taken away, in 45 files, and the 1,357 around them | The support for the Xbox of [sjb9999/xbox-engine-test](https://github.com/sjb9999/xbox-engine-test), which starts from [a-zhirnov/godot-xbox](https://github.com/a-zhirnov/godot-xbox). The lines around are Godot's. Ours is only having moved it from Godot 4.7.1 to 4.7.2, and leaving out what this build does not use | MIT |
-| `patches/02-rebirth.patch` | 14 taken away, and 478 around ours | Of that support and of Godot. The 1,380 it adds are ours | MIT |
+| `patches/02-rebirth.patch` | 14 taken away, and 484 around ours | Of that support and of Godot. The 1,445 it adds are ours | MIT |
 | `patches/LICENSE-Godot.txt` | 20 | Godot's license, which is also the one of the two projects above | MIT |
 | From the game | **0** | [MrJackSpade/SuperMetroidDecomp](https://github.com/MrJackSpade/SuperMetroidDecomp) has no license at all, so nothing of it is copied. `src/uwp_resume.cpp` calls some of its parts by their names | — |
 

@@ -2,6 +2,32 @@
 
 All notable changes to this recipe. Dates are `YYYY-MM-DD`.
 
+## 1.0.2 — 2027-01-01
+
+Only the engine changes. To have it, pull the recipe and build again, as in
+[docs/INSTALL.md](docs/INSTALL.md#10-update-it-or-remove-it): the saves, the settings and the assets stay.
+
+### Fixed
+
+- **After coming back from Home, everything was seen later until the game was closed.** If the console took more than a tenth of a second
+  to say that it had shown a picture, the next one went ahead without waiting, and stayed in the queue for good. After going out and coming
+  back six times, it took 63 milliseconds from reading the controller to the screen on a Series S, and up to 49 on a Series X. Now a picture
+  is not drawn until the console says so, and it takes 33 on both: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#one-picture-waiting-and-no-more).
+
+### Changed
+
+- The documentation said that going out to Home always ends the game. It does not, if you come back to it through the console's guide.
+- `espera=`, one of the switches for trying things, now says how long it waits before leaving a picture without drawing.
+
+### Verified before release
+
+- The guide, from an empty folder, up to the signed package; and updating a folder that had 1.0.1. The engine that comes out has, function
+  by function, the same code as the one that was measured on both consoles.
+- On both: opening it eight times, going out to Home and coming back six, and a notice lost and a picture too many, made on purpose. It is
+  always back at 33 milliseconds.
+- Updating over the version before, on both: the saves and the settings, the same byte for byte.
+- **Not verified:** playing it with a controller in someone's hands, and a screen at 120 Hz.
+
 ## 1.0.1 — 2026-12-27
 
 Nothing changes in the recipe: only the documentation does. Coming from 1.0.0, there is nothing to do.

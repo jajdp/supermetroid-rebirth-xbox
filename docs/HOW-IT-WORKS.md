@@ -114,10 +114,33 @@ makes no difference.
 
 The cause is not known.
 
+## One picture waiting, and no more
+
+The console takes a picture each time the screen changes, and gives a notice when it does. The engine waits for that notice before
+beginning the next one, so that there is never more than one waiting: from reading the controller to the screen it takes 33 milliseconds,
+two changes of the screen.
+
+**Up to 1.0.1, if the notice took more than 100 milliseconds, the next picture went ahead without it.** The notice came later, and was one
+too many: from then on two pictures waited instead of one, and everything was seen 17 milliseconds later, until the game was closed. It
+happened above all on coming back from Home, and it added up.
+
+**Now a picture is not drawn without its notice.** If none comes in a whole second, one goes ahead all the same, in case the notice was
+lost. And if there is still one too many for twenty pictures in a row, the engine uses up the notice that is left over, and the queue goes
+back to one.
+
+Measured on 2027-01-01. What the controller and the television add is not counted:
+
+| From reading the controller to the screen | Series S | Series X |
+|---|---|---|
+| 1.0.1, just opened | 33 ms; in 2 openings out of 8, 39 and 45 | 33 ms |
+| 1.0.1, after going out to Home and coming back six times | 63 ms | 43 to 49 ms |
+| 1.0.2, just opened, and after the same | 33 ms | 33 ms |
+
 ## Coming back to the room you left
 
-Developer Mode ends the game when you go out to Home, and the game only saves at its stations. So the engine has the game itself make one
-more save, without touching its code (`src/uwp_resume.cpp`):
+Going out to Home does not always end the game. If you come back to it through the guide —the **Xbox** button, down to the game, and
+**A**—, it goes on where it was. But if you open it again from Dev Home, or open another game in between, the console ends it, and the game
+only saves at its stations. So the engine has the game itself make one more save, without touching its code (`src/uwp_resume.cpp`):
 
 1. When a room is entered through a door, as soon as Samus is standing in it, the engine asks the game for a save, as a station would.
    It takes some 17 milliseconds, and the picture does not notice.
@@ -185,7 +208,7 @@ They are words in a text file, `LocalState\options.txt`, with spaces between the
 | `sin-recetas` | Makes no use of the shaders' recipes |
 | `recetas=5` | How many threads make them. 3, if nothing is said |
 | `sin-espera` | Begins each picture without waiting for the one before |
-| `espera=50` | How long it waits for it at most, in milliseconds. 100, if nothing is said |
+| `espera=50` | How long it waits for it before leaving a picture without drawing, in milliseconds. 100, if nothing is said |
 | `stall=stop` or `stall=lost` | Has the GPU stop, or be lost, once, to see that the game opens again |
 | `mando-de-prueba` | Presses what `LocalState\mando.txt` says, as on a controller: `menu:120 espera:800 derecha+b:2000 a` |
 | Any that begins with `--` | Goes to the game, as an argument |
@@ -196,16 +219,20 @@ And `LocalState\renderer.txt`, with the word `forward_plus`, changes the rendere
 
 ## How this was verified
 
-**The recipe.** On 2026-12-27, the whole guide was followed from an empty folder, copying its commands one by one, up to a new
-game on a Series S: downloading, building, the assets, the package, the seed, installing it, giving it the assets and updating it.
-What is done in the portal was done with the same requests its page sends, not from a browser.
+**The recipe.** On 2026-12-27, with 1.0.0, the whole guide was followed from an empty folder, copying its commands one by one, up to a new
+game on a Series S: downloading, building, the assets, the package, the seed, installing it, giving it the assets and updating it. What is
+done in the portal was done with the same requests its page sends, not from a browser. On 2027-01-01, with 1.0.2, it was followed again from
+an empty folder, up to the signed package, and also from one that had 1.0.1.
 
-**The engine is the one that was played.** `preparar.ps1` leaves the engine's sources, file by file, as those of the package that was
-played on the Series S. And the engine that came out of the guide has, function by function, the same code as the one in that package:
-174,685 names, all of them in the same place. All that changes is the addresses of data, because the folder it was built in is
-another one.
+**The engine is the one that was tried.** The one that came out of the guide has, function by function, the same code as the one that was
+measured on both consoles: 175,152 names, all of them in the same place, and not one byte of code that differs.
 
-**On the consoles**, with that package:
+**On the consoles, 1.0.2.** Its engine only changes in [how a picture waits](#one-picture-waiting-and-no-more), and that is what was tried
+again, on both: opening the game eight times, going out to Home and coming back six, and a notice lost and a picture too many, made on
+purpose. Also updating it over the version before: the saves and the settings, the same byte for byte. Nobody has played it with a
+controller yet.
+
+**On the consoles, 1.0.0:**
 
 | What was checked | Series S | Series X |
 |---|---|---|

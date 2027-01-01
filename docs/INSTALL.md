@@ -155,10 +155,11 @@ They are the cartridge's buttons, each in the place it had on the Super Nintendo
 - **In another language:** on the title, **Y** → **TEXT** → **LANGUAGE**. There are English, Spanish, Brazilian Portuguese, French,
   Italian and Japanese.
 - **Other buttons:** on the title, **Y** → **CONTROLS**.
-- **Going out with the Xbox button:** the console closes the game, which is what Developer Mode does. Open it again and a notice comes
-  up; between 8 and 16 seconds later you are **in the room you left, where you came in and with what you had on you then**. **B**,
-  while the notice is there, leaves you on the title. What you pick up in a room counts once you go on to the next one, and in the two
-  escapes against the clock nothing is kept.
+- **Going out with the Xbox button:** the game waits, and if you come back to it through the guide —the **Xbox** button again, down to the
+  game, and **A**— it goes on where it was. If you open it again from Dev Home, or open another game in between, the console closes it. But
+  then a notice comes up, and between 8 and 16 seconds later you are **in the room you left, where you came in and with what you had on you
+  then**. **B**, while the notice is there, leaves you on the title. What you pick up in a room counts once you go on to the next one, and
+  in the two escapes against the clock nothing is kept.
 - **Your save** is still the one you make at the stations, and nothing of the above touches it. The ones from the PC work here too:
   they are the files in the game's `saves` folder, and they go in `LocalState\saves`, with the game closed. If that folder is not there
   yet, the **File explorer** makes it with **Create New Folder**.
@@ -168,7 +169,7 @@ They are the cartridge's buttons, each in the place it had on the Super Nintendo
 **A new package**, with new images or because this recipe has changed: `git -C supermetroid-rebirth-xbox pull`, then steps 2 (only its
 last line), 3 and 6 again, with the version one higher each time — the console refuses a different package with the same number, and a
 lower one. Close the game and install it on top, as in step 7: the saves, the settings and the assets stay. Step 4 is only needed again
-if the version of the game changes.
+if the version of the game changes. The first time it is opened, it gets its shaders ready again, which takes some 45 seconds.
 
 **Remove it from the console**: in Dev Home, on the game, the **View** button and **Uninstall**. ⚠ It takes **your saves** with it:
 they are in `LocalState\saves`, and the portal's **File explorer** lets you download them first, one file at a time. The settings are

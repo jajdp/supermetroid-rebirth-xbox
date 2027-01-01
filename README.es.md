@@ -58,9 +58,10 @@ Esto es lo que costó tiempo. La receta ya se ocupa de todo:
 | 3 | Cada vez que se abre, se para hasta 1,9 segundos en cada zona nueva | El controlador de la consola no guarda ningún sombreador compilado, y pedírselo pierde la gráfica. Lo que se guarda es de qué está hecho cada uno, y tres hilos en segundo plano los hacen otra vez en cada arranque |
 | 4 | El compilador de sombreadores de la consola se cae con algunos | Le pasa cuando la primera lectura de las constantes del dibujo está dentro de un `if` y hay otra después, fuera. Ahora el motor las lee todas antes que nada |
 | 5 | El paquete no cabe, o sus recursos tardan minutos en subir | Son 15 571 archivos pequeños. Van aparte, en uno solo, y el juego lo descomprime la primera vez en 4 segundos |
-| 6 | Salir a la pantalla de inicio termina el juego, que solo guarda en las estaciones | La sala donde estás se guarda cada vez que entras en una, y el juego vuelve a ella. Tu partida no se escribe nunca |
+| 6 | Salir a la pantalla de inicio puede terminar el juego, que solo guarda en las estaciones | La sala donde estás se guarda cada vez que entras en una, y el juego vuelve a ella. Tu partida no se escribe nunca |
 | 7 | De vez en cuando, recién abierto, la imagen se congela | La consola le ha quitado la gráfica. Un hilo lo vigila, y el juego se abre otra vez solo |
 | 8 | Ninguna tecla hace nada, y un campo de texto no saca el teclado de la consola | La tabla de teclas de Godot no se llegaba a rellenar, y nadie pedía ese teclado |
+| 9 | Al volver de la pantalla de inicio, todo se ve 17 ms más tarde, y se va sumando hasta que se cierra el juego | Si la consola tardaba en avisar de que había enseñado una imagen, la siguiente se entregaba sin esperar, y se quedaba en la cola para siempre. Ahora no se dibuja hasta que llega el aviso |
 
 [HOW-IT-WORKS.es.md](docs/HOW-IT-WORKS.es.md) tiene el detalle, y [cómo se comprobó](docs/HOW-IT-WORKS.es.md#cómo-se-verificó).
 

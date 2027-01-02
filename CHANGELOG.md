@@ -2,6 +2,17 @@
 
 All notable changes to this recipe. Dates are `YYYY-MM-DD`.
 
+## 1.0.3 — 2027-01-01
+
+Nothing changes in the recipe: only the documentation does. Coming from 1.0.2, there is nothing to do.
+
+### Changed
+
+- **It has been played from beginning to end on a Series S**, with a controller, up to the credits, and it runs very well. The last half hour
+  was with the engine of 1.0.2. The documentation used to say that nobody had finished it on a console.
+- What is still to be put right, the frame rate with the Speed Booster and the Shinespark, is in
+  [issue 4](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/4).
+
 ## 1.0.2 — 2027-01-01
 
 Only the engine changes. To have it, pull the recipe and build again, as in

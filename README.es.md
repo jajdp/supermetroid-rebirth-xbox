@@ -16,13 +16,14 @@ vuelves, estás en la sala donde lo dejaste.
 
 **En una Xbox Series S y en una Xbox Series X**, las dos en modo desarrollador, y no igual de a fondo:
 
-- **Series S** — jugado con mando el 2026-12-27, y va bien: la introducción, Ceres entera con su huida, la llegada a Crateria, guardar en
-  la nave, salir a la pantalla de inicio y volver nueve minutos después, y hacer capturas con el botón Xbox.
-- **Series X** — jugado con mando ese mismo día, y va muy bien, pero solo un minuto: abrir una partida traída de la Series S, pasar de la
+- **Series S** — **jugado con mando de principio a fin**, entre el 2026-12-27 y el 2027-01-01, hasta los créditos, y va muy bien. También
+  guardar, salir a la pantalla de inicio y volver nueve minutos después, y hacer capturas con el botón Xbox.
+- **Series X** — jugado con mando el 2026-12-27, y va muy bien, pero solo un minuto: abrir una partida traída de la Series S, pasar de la
   nave a la sala siguiente, y la pausa.
 
 Con un mando simulado, manejado desde un ordenador, en las dos se le ha hecho pasar por sus menús y por 27 salas de todas las zonas, con
-sus jefes. **Nadie se lo ha acabado en una consola.** Si llegas lejos, [dilo aquí](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
+sus jefes. Lo que se sabe que falla está en [las incidencias](https://github.com/jajdp/supermetroid-rebirth-xbox/issues): sobre todo, los FPS
+bajan con el Speed Booster y el Shinespark. Si lo juegas, di allí cómo te ha ido.
 
 ## Qué hay aquí
 

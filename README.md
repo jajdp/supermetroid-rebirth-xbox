@@ -15,13 +15,14 @@ back you are in the room you left.
 
 **An Xbox Series S and an Xbox Series X**, both in Developer Mode, and not to the same extent:
 
-- **Series S** — played with a controller on 2026-12-27, and it runs well: the introduction, all of Ceres with its escape, the landing on
-  Crateria, saving in the ship, going out to Home and coming back nine minutes later, and taking screenshots with the Xbox button.
-- **Series X** — played with a controller that same day, and it runs very well, but only for a minute: opening a save brought from the
+- **Series S** — **played with a controller from beginning to end**, between 2026-12-27 and 2027-01-01, up to the credits, and it runs very
+  well. Saving, going out to Home and coming back nine minutes later, and taking screenshots with the Xbox button work too.
+- **Series X** — played with a controller on 2026-12-27, and it runs very well, but only for a minute: opening a save brought from the
   Series S, going from the ship into the next room, and the pause.
 
 With a simulated controller, driven from a computer, it has been taken on both through its menus and through 27 rooms of every area,
-with their bosses. **Nobody has finished it on a console.** If you get far, [say so here](https://github.com/jajdp/supermetroid-rebirth-xbox/issues/1).
+with their bosses. What is known to go wrong is in [the issues](https://github.com/jajdp/supermetroid-rebirth-xbox/issues): above all, the
+frame rate drops with the Speed Booster and the Shinespark. If you play it, say there how it went.
 
 ## What is here
 

@@ -38,7 +38,7 @@
     }
   ],
   "help": [
-    "Play it to the end and report how it went",
+    "Play it to the end on a Series X and report how it went",
     "Test a USB keyboard, installing a mod and importing a save",
     "Find out why the console sometimes takes the GPU away right after launch"
   ],
@@ -49,5 +49,5 @@
     "action-adventure",
     "60fps"
   ],
-  "notes": "This is a port: Super Metroid: Rebirth is by MrJackSpade, who has written the game anew in C#; Godot's Xbox support is by sjb9999. This repository has what the Xbox needs, as a recipe to build it, with no executables. It is played with a controller on Series S and Series X, at 60 FPS, and even if the console closes it in the background, it goes on in the room where you left off. Nobody has finished it on a console yet."
+  "notes": "This is a port: Super Metroid: Rebirth is by MrJackSpade, who has written the game anew in C#; Godot's Xbox support is by sjb9999. This repository has what the Xbox needs, as a recipe to build it, with no executables. It is played with a controller on Series S and Series X, at 60 FPS, and even if the console closes it in the background, it goes on in the room where you left off. It has been played from beginning to end on a Series S."
 }

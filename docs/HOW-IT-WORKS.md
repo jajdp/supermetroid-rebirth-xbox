@@ -229,14 +229,17 @@ measured on both consoles: 175,152 names, all of them in the same place, and not
 
 **On the consoles, 1.0.2.** Its engine only changes in [how a picture waits](#one-picture-waiting-and-no-more), and that is what was tried
 again, on both: opening the game eight times, going out to Home and coming back six, and a notice lost and a picture too many, made on
-purpose. Also updating it over the version before: the saves and the settings, the same byte for byte. Nobody has played it with a
-controller yet.
+purpose. Also updating it over the version before: the saves and the settings, the same byte for byte.
+
+**With a controller, 1.0.2** has been played on a Series S for half an hour in a row, on 2027-01-01: from the ship, through the Wrecked Ship
+and Tourian, to Mother Brain, the escape, the ending and the credits. It ran at 59.4 FPS on average, and the engine never had to let a picture
+go ahead without its notice, nor to take one out of the queue. Where it drops most is the escape: between 53 and 58 FPS.
 
 **On the consoles, 1.0.0:**
 
 | What was checked | Series S | Series X |
 |---|---|---|
-| Played with a controller by a person | The introduction, Ceres and its escape, Crateria, saving, going out to Home and coming back, screenshots | One minute: opening a save brought from the Series S, the room next to the ship, in Crateria, and the pause |
+| Played with a controller by a person | All the game but its last half hour, which was with 1.0.2. Also saving, going out to Home and coming back, and screenshots | One minute: opening a save brought from the Series S, the room next to the ship, in Crateria, and the pause |
 | With a simulated controller: menus, introduction, playing in Ceres and the map | Yes | Yes |
 | Every page of **CONFIG**, in the pause | Yes | Yes |
 | Entering 27 rooms of every area, with their bosses, from saves made for it | Yes | Yes |
@@ -248,5 +251,4 @@ controller yet.
 | The console's keyboard, and playing with the keys of a keyboard sent from the PC | Yes | Not tried |
 | **MODS**: the ones there are on the internet | The search | Yes |
 
-**Not tried on either:** finishing the game, a real USB keyboard, installing a mod, importing a file all the way, and whether the
-controller vibrates.
+**Not tried on either:** a real USB keyboard, installing a mod, importing a file all the way, and whether the controller vibrates.

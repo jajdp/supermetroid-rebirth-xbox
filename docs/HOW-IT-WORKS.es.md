@@ -228,14 +228,17 @@ vez desde una carpeta vacía, hasta el paquete firmado, y también desde una que
 
 **En las consolas, la 1.0.2.** En su motor solo cambia [cómo espera una imagen](#una-imagen-esperando-y-ninguna-más), y eso es lo que se ha
 vuelto a probar, en las dos: abrir el juego ocho veces, salir a la pantalla de inicio y volver seis, y un aviso perdido y una imagen de más,
-hechos a propósito. También actualizarlo sobre la versión anterior: las partidas y los ajustes, iguales byte a byte. Con un mando, todavía
-no la ha jugado nadie.
+hechos a propósito. También actualizarlo sobre la versión anterior: las partidas y los ajustes, iguales byte a byte.
+
+**Con un mando, la 1.0.2** se ha jugado en una Series S media hora seguida, el 2027-01-01: de la nave, por el Wrecked Ship y Tourian, a Mother
+Brain, la huida, el final y los créditos. Fue a 59,4 FPS de media, y el motor no tuvo que entregar ninguna imagen sin su aviso, ni sacar ninguna
+de la cola. Donde más baja es en la huida: entre 53 y 58 FPS.
 
 **En las consolas, la 1.0.0:**
 
 | Qué se comprobó | Series S | Series X |
 |---|---|---|
-| Jugado con mando por una persona | La introducción, Ceres y su huida, Crateria, guardar, salir a la pantalla de inicio y volver, capturas | Un minuto: abrir una partida traída de la Series S, la sala de al lado de la nave, en Crateria, y la pausa |
+| Jugado con mando por una persona | El juego entero menos la última media hora, que fue con la 1.0.2. También guardar, salir a la pantalla de inicio y volver, y capturas | Un minuto: abrir una partida traída de la Series S, la sala de al lado de la nave, en Crateria, y la pausa |
 | Con un mando simulado: menús, introducción, jugar en Ceres y el mapa | Sí | Sí |
 | Todas las páginas de **CONFIG**, en la pausa | Sí | Sí |
 | Entrar en 27 salas de todas las zonas, con sus jefes, desde partidas hechas para eso | Sí | Sí |
@@ -247,5 +250,4 @@ no la ha jugado nadie.
 | El teclado de la consola, y jugar con las teclas de un teclado enviadas desde el PC | Sí | Sin probar |
 | **MODS**: ver los que hay en internet | La búsqueda | Sí |
 
-**Sin probar en ninguna:** acabarse el juego, un teclado USB de verdad, instalar un mod, importar un archivo hasta el final, y si el mando
-vibra.
+**Sin probar en ninguna:** un teclado USB de verdad, instalar un mod, importar un archivo hasta el final, y si el mando vibra.
